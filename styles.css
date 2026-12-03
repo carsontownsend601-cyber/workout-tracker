@@ -1,25 +1,15 @@
-/* ---------- tokens ---------- */
+/* ---------- tokens (one dark theme) ---------- */
 :root {
-  --bg: #EEF3F7; --card: #FFFFFF; --ink: #0B2545; --muted: #5A6B82; --line: #D5DFE8;
-  --accent: #13A89E; --on-accent: #FFFFFF; --accent-soft: #DDF3F1;
-  --coral: #FF6B4A; --coral-soft: #FFE6DF;
-  --bar: #0B2545; --on-bar: #FFFFFF; --bar-muted: #9FB3CB;
+  --bg: #0B090A; --card: #161A1D; --ink: #F5F3F4; --muted: #B1A7A6; --line: #2B2F33;
+  --accent: #E5383B; --on-accent: #FFFFFF; --accent-soft: #3A1214;
+  --coral: #FF8587; --coral-soft: #3A1214; /* warnings and "move up" tips */
+  --bar: #0B090A; --on-bar: #F5F3F4; --bar-muted: #B1A7A6;
   /* calorie tracker series */
-  --cal: var(--accent); --p: #0B2545; --c: #7FD1CA; --f: #FFA28C; --over: var(--coral);
-  --s-avg: var(--accent); --s-pace: var(--coral);
+  --cal: var(--accent); --p: #F5F3F4; --c: #A4161A; --f: #B1A7A6; --over: var(--coral);
+  --s-avg: var(--accent); --s-pace: #B1A7A6;
   --body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --radius: 14px;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #061629; --card: #0B2545; --ink: #EEF3F7; --muted: #9AAEC4; --line: #1D3B60;
-    --accent: #13A89E; --on-accent: #FFFFFF; --accent-soft: #0E3A48;
-    --coral: #FF6B4A; --coral-soft: #3B2433;
-    --bar: #041021; --on-bar: #EEF3F7; --bar-muted: #8197B1;
-    --p: #EEF3F7; --c: #5FC2BA; --f: #FF9479;
-    color-scheme: dark;
-  }
+  color-scheme: dark;
 }
 
 /* ---------- base and shell ---------- */
@@ -31,7 +21,7 @@ button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
-.appbar { position: sticky; top: 0; z-index: 8; background: var(--bar); color: var(--on-bar); padding: env(safe-area-inset-top, 0px) 16px 0; }
+.appbar { position: sticky; top: 0; z-index: 8; border-bottom: 1px solid var(--line); background: var(--bar); color: var(--on-bar); padding: env(safe-area-inset-top, 0px) 16px 0; }
 .appbar-in { max-width: 760px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .appnav { display: flex; gap: 4px; background: rgba(255, 255, 255, .08); padding: 4px; border-radius: 12px; }
 .apptab { border: 0; background: transparent; color: var(--bar-muted); font-weight: 600; font-size: 15px; padding: 8px 16px; border-radius: 9px; }
@@ -125,7 +115,7 @@ button { cursor: pointer; }
 #lift .up b { font-weight: 700; }
 
 /* calendar heatmap */
-#lift .hm { background: #0B2545; color: var(--on-bar); border-radius: var(--radius); padding: 16px 14px 6px; }
+#lift .hm { background: var(--card); border: 1px solid var(--line); color: var(--on-bar); border-radius: var(--radius); padding: 16px 14px 6px; }
 #lift .hm-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 #lift .hm-top h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
 #lift .hm-streak { display: flex; align-items: center; gap: 4px; color: var(--coral); font-weight: 700; font-size: 22px; }
@@ -212,7 +202,7 @@ button { cursor: pointer; }
 #cal td.histbar { width: 30%; }
 #cal tr.click { cursor: pointer; }
 #cal tr.click:hover td { background: var(--bg); }
-#cal .dialog-bg { position: fixed; inset: 0; background: rgba(11, 37, 69, .5); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+#cal .dialog-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .65); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
 #cal .dialog-bg.open { display: flex; }
 #cal .dialog { background: var(--card); border-radius: var(--radius); padding: 18px; width: 100%; max-width: 420px; border: 1px solid var(--line); max-height: calc(100vh - 32px); overflow: auto; }
 #cal .dialog .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 16px; }
