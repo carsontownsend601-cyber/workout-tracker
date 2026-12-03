@@ -1,4 +1,5 @@
 import { F, fs, userCol } from "./firebase.js";
+import { dateKey, parseKey, maintenance, macrosFor, tierFor, expectedRate, weightSeries, weeklyRate } from "./calc.js";
 
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const METRICS = [
@@ -27,11 +28,6 @@ const state = {
 };
 
 // ---------- helpers ----------
-function dateKey(d) {
-  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-function parseKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); }
 function shiftKey(k, n) { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); }
 function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
 function round(n) { return Math.round(n * 10) / 10; }
@@ -314,21 +310,6 @@ function readProfile() {
   return { weight, age, heightIn: ft * 12 + inch, sex: f.sex.value, activity: +f.activity.value, offset: +f.offset.value };
 }
 
-// Mifflin-St Jeor BMR times activity factor.
-function maintenance(pr) {
-  const kg = pr.weight * 0.453592, cm = pr.heightIn * 2.54;
-  const bmr = 10 * kg + 6.25 * cm - 5 * pr.age + (pr.sex === "male" ? 5 : -161);
-  return Math.round(bmr * pr.activity / 10) * 10;
-}
-
-// Protein 1 g/lb, fat 25% of calories, carbs fill the rest. Overridden values are kept.
-function macrosFor(goal, pr, ov) {
-  const p = ov.p != null ? ov.p : Math.round(pr.weight);
-  const f = ov.f != null ? ov.f : Math.round(goal * 0.25 / 9);
-  const c = ov.c != null ? ov.c : Math.max(0, Math.round((goal - p * 4 - f * 9) / 4));
-  return { p, c, f };
-}
-
 // Fiber and potassium: adequate intakes for adults 19-50. Sodium 2,300 mg and sat fat 10% of calories: US Dietary Guidelines.
 // Sugar 50 g and cholesterol 300 mg: common daily caps.
 function microsFor(goal, pr, ov) {
@@ -343,16 +324,6 @@ function microsFor(goal, pr, ov) {
 function targetsFor(pr, ov) {
   const goal = maintenance(pr) + pr.offset;
   return { cal: goal, ...macrosFor(goal, pr, ov), ...microsFor(goal, pr, ov) };
-}
-
-function tierFor(off) {
-  if (off <= -750) return "Aggressive cut";
-  if (off <= -400) return "Moderate cut";
-  if (off <= -100) return "Light cut";
-  if (off <= 50) return "Maintenance";
-  if (off <= 300) return "Lean bulk";
-  if (off <= 600) return "Moderate bulk";
-  return "Aggressive bulk";
 }
 
 function updateGoal() {
@@ -774,20 +745,9 @@ const DAY = 86400000;
 
 function weightsRef() { return F.doc(col, "weights"); }
 
-// Sorted [{ date, t, lb, avg }] where avg is the mean of weigh-ins in the 7 days ending that date.
-function weightSeries() {
-  const pts = Object.entries(weight.entries).map(([date, lb]) => ({ date, t: parseKey(date).getTime(), lb }))
-    .sort((a, b) => a.t - b.t);
-  for (const p of pts) {
-    const win = pts.filter(q => q.t <= p.t && q.t > p.t - 7 * DAY);
-    p.avg = win.reduce((s, q) => s + q.lb, 0) / win.length;
-  }
-  return pts;
-}
-
 function goalRate() {
   const pr = state.settings && state.settings.profile;
-  return pr ? pr.offset * 7 / 3500 : null; // lb per week
+  return pr ? expectedRate(pr.offset) : null; // lb per week
 }
 
 function saveWeight(date, lb) {
@@ -824,8 +784,7 @@ function renderWeightStats(pts) {
   const stat = (name, value, sub) => `<div class="metric"><div class="name">${name}</div><div class="num">${value}</div><div class="left">${sub}</div></div>`;
   if (!pts.length) { $("weightStats").innerHTML = `<div class="empty">Log your first weigh-in above.</div>`; return; }
   const last = pts[pts.length - 1];
-  const weekAgo = [...pts].reverse().find(p => p.t <= last.t - 7 * DAY);
-  const rate = weekAgo ? (last.avg - weekAgo.avg) / ((last.t - weekAgo.t) / (7 * DAY)) : null;
+  const rate = weeklyRate(pts);
   const gr = goalRate();
   $("weightStats").innerHTML = [
     stat("Latest", `${fmt(last.lb)} lb`, parseKey(last.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })),
@@ -913,7 +872,7 @@ function chartLeave() {
 
 function renderWeight() {
   if ($("page-weight").hidden) return;
-  const pts = weightSeries();
+  const pts = weightSeries(weight.entries);
   renderWeightStats(pts);
   renderChart(pts);
   renderWeightTable(pts);

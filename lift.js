@@ -1,4 +1,5 @@
 import { F, userCol } from './firebase.js';
+import { e1rm, nextWeight, ticks } from './calc.js';
 
 const DAY = { A: 'Anterior', P: 'Posterior' };
 const SEED = {
@@ -80,13 +81,9 @@ function lastEntry(exId) {
   }
   return null;
 }
-function topReps(ex) { const m = String(ex.reps).match(/(\d+)\s*$/); return m ? +m[1] : 8; }
 function moveUp(ex) {
   const le = lastEntry(ex.id);
-  if (!le || !(ex.inc > 0) || le.sets.length < ex.sets) return null;
-  const w = le.sets[0].w, top = topReps(ex);
-  if (!le.sets.every(s => s.w === w && (isUni(s) ? s.rl >= top && s.rr >= top : s.r >= top))) return null;
-  return { from: w, to: w + ex.inc, top };
+  return le ? nextWeight(ex, le.sets) : null;
 }
 function prefill(ex, i) {
   const up = moveUp(ex);
@@ -106,7 +103,7 @@ function setDraft(exId, i, k, v) {
 function repsOf(s, side) { return isUni(s) ? (side === 'L' ? s.rl : side === 'R' ? s.rr : Math.max(s.rl, s.rr)) : s.r; }
 function metricVal(sets, side) {
   if (S.metric === 'top') return Math.max(...sets.map(s => s.w));
-  if (S.metric === 'e1rm') return Math.round(Math.max(...sets.map(s => s.w * (1 + repsOf(s, side) / 30))) * 10) / 10;
+  if (S.metric === 'e1rm') return Math.round(Math.max(...sets.map(s => e1rm(s.w, repsOf(s, side)))) * 10) / 10;
   return sets.reduce((a, s) => a + s.w * repsOf(s, side), 0);
 }
 function loggedExercises() {
@@ -152,14 +149,6 @@ function logView() {
     ${S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : ''}
     ${exs || '<p class="muted pad">No exercises for this day. Add some under Exercises.</p>'}
     <div class="savebar"><button class="primary" data-act="save">Save ${DAY[S.day].toLowerCase()} session</button></div>`;
-}
-
-function ticks(min, max) {
-  const span = max - min, raw = span / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
-  const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
-  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step, out = [];
-  for (let v = lo; v <= hi + step / 2; v += step) out.push(Math.round(v * 1000) / 1000);
-  return out;
 }
 
 function chartSvg(pts, sel) {
