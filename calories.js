@@ -183,7 +183,6 @@ function renderWater() {
   $("waterNum").textContent = `${fmt(oz)} / ${fmt(goal)} oz`;
   $("waterSub").textContent = oz >= goal ? "Goal met" : `${fmt(goal - oz)} oz to go (${Math.round(oz / goal * 100)}%)`;
   $("waterBar").style.width = Math.min(100, oz / goal * 100) + "%";
-  $("waterBar").style.background = oz >= goal ? "var(--c)" : "var(--s-avg)";
   if (document.activeElement !== $("waterGoal")) $("waterGoal").value = goal;
   $("waterForm").querySelectorAll("button").forEach(b => b.disabled = !state.ready);
   $("waterUndo").disabled = !state.ready || !(state.water.get(state.date) || []).length;

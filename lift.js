@@ -274,7 +274,7 @@ function calendarView() {
       <p class="muted">Gym day with no sets logged here.</p>` : `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <ul class="hist">${Object.keys(s.entries).map(id => `<li><span><span class="what">${esc(s.entries[id].name)}</span><br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
       <button class="link" data-act="caledit" data-id="${s.id}">Edit session</button>`).join('')
-    : '<p class="muted small" style="margin-top:14px">Tap a teal square to see that session.</p>';
+    : '<p class="muted small" style="margin-top:14px">Tap a red square to see that session.</p>';
   const st = streak(trained);
   return `<div class="hm">
       <div class="hm-top"><h2>Gym days</h2><span class="hm-streak" title="Day streak. One rest day in a row keeps it going.">${flame}${st}</span></div>

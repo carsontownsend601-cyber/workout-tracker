@@ -6,7 +6,7 @@
   --bar: #0B090A; --on-bar: #F5F3F4; --bar-muted: #B1A7A6;
   /* calorie tracker series */
   --cal: var(--accent); --p: #F5F3F4; --c: #A4161A; --f: #B1A7A6; --over: var(--coral);
-  --s-avg: var(--accent); --s-pace: #B1A7A6;
+  --s-avg: var(--accent); --s-pace: #B1A7A6; --water: #3D8BFD;
   --body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --radius: 14px;
   color-scheme: dark;
