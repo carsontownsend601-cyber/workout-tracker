@@ -13,11 +13,14 @@
 <body>
 <header class="appbar">
   <div class="appbar-in">
+    <div class="hello">
+      <div><div class="hello-sub" id="helloSub"></div><div class="hello-name">Fitness tracker</div></div>
+      <div class="acct"><span id="account"></span><button id="signout" hidden>Sign out</button></div>
+    </div>
     <nav class="appnav" aria-label="Apps">
       <button class="apptab" data-app="lift">Lift log</button>
       <button class="apptab" data-app="cal">Calories</button>
     </nav>
-    <div class="acct"><span id="account"></span><button id="signout" hidden>Sign out</button></div>
   </div>
 </header>
 
@@ -29,26 +32,20 @@
 </div>
 
 <section id="lift" class="app" hidden>
-  <div class="subbar">
-    <nav class="subnav" aria-label="Lift log sections">
-      <button class="subtab" data-act="tab" data-v="log">Log</button>
-      <button class="subtab" data-act="tab" data-v="progress">Progress</button>
-      <button class="subtab" data-act="tab" data-v="calendar">Calendar</button>
-      <button class="subtab" data-act="tab" data-v="plan">Exercises</button>
-    </nav>
-  </div>
   <div class="liftmain">
     <span id="liftStatus"></span>
     <main id="liftApp"><p class="muted pad">Loading…</p></main>
   </div>
+  <nav class="bottomnav" aria-label="Lift log sections"><div class="bottomnav-in">
+      <button class="subtab navbtn" data-act="tab" data-v="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Log</span></button>
+      <button class="subtab navbtn" data-act="tab" data-v="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-7"/></svg><span>Progress</span></button>
+      <button class="subtab navbtn" data-act="tab" data-v="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Calendar</span></button>
+      <button class="subtab navbtn" data-act="tab" data-v="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Exercises</span></button>
+  </div></nav>
 </section>
 
 <section id="cal" class="app" hidden>
-  <div class="subbar">
-    <nav class="subnav" aria-label="Calorie sections">
-      <button class="subtab" data-page="food">Food</button>
-      <button class="subtab" data-page="weight">Weight</button>
-    </nav>
+  <div class="datebar">
     <div class="datenav" id="datenav">
       <button id="prev" aria-label="Previous day">&larr;</button>
       <div class="label" id="dateLabel"></div>
@@ -102,14 +99,14 @@
     </section>
   </div>
 
-  <div id="page-food">
+  <div id="page-today">
 
   <section class="card">
     <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
       <h2 style="margin:0">Daily totals</h2>
       <button id="editTargets">Edit goal</button>
     </div>
-    <div class="totals" id="totals"></div>
+    <div id="totals"></div>
     <details class="micros-drop" id="microsDrop">
       <summary><span>Micros</span><span class="note" id="microSummary"></span></summary>
       <div class="totals micro" id="microTotals"></div>
@@ -136,6 +133,14 @@
       <button type="button" class="ghost" id="waterUndo" style="margin-left:auto">Undo last</button>
     </form>
   </section>
+
+  <section class="card">
+    <h2>Food log</h2>
+    <div id="log"></div>
+  </section>
+  </div>
+
+  <div id="page-food" hidden>
 
   <section class="card">
     <h2>Add food</h2>
@@ -226,11 +231,9 @@
     </div>
     <div class="note" id="osuNote" style="margin-top:10px"></div>
   </section>
+  </div>
 
-  <section class="card">
-    <h2>Food log</h2>
-    <div id="log"></div>
-  </section>
+  <div id="page-history" hidden>
 
   <section class="card">
     <h2>Last 14 days</h2>
@@ -238,6 +241,14 @@
   </section>
   </div>
 </div>
+
+<button class="fab" id="fab" aria-label="Add food"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <nav class="bottomnav" aria-label="Calorie sections"><div class="bottomnav-in">
+      <button class="subtab navbtn" data-page="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span>Today</span></button>
+      <button class="subtab navbtn" data-page="food"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg><span>Food</span></button>
+      <button class="subtab navbtn" data-page="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>History</span></button>
+      <button class="subtab navbtn" data-page="weight"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9a3 3 0 0 1 6 0l-2 3"/></svg><span>Weight</span></button>
+  </div></nav>
 
 <div class="toast" id="toast" role="status" hidden>
   <span id="toastText"></span>
@@ -332,7 +343,9 @@
 import * as lift from './lift.js';
 import * as cal from './calories.js';
 
-const last = { lift: 'log', cal: 'food' };
+const last = { lift: 'log', cal: 'today' };
+const hr = new Date().getHours();
+document.getElementById('helloSub').textContent = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
 function route() {
   const h = location.hash.slice(1);
   const app = cal.TABS.includes(h) ? 'cal' : 'lift';
@@ -342,6 +355,7 @@ function route() {
   document.getElementById('cal').hidden = app !== 'cal';
   document.querySelectorAll('.apptab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.app === app)));
   (app === 'cal' ? cal : lift).showTab(tab);
+  window.scrollTo(0, 0);
 }
 document.querySelectorAll('.apptab').forEach(b => b.onclick = () => { location.hash = last[b.dataset.app]; });
 window.addEventListener('hashchange', route);

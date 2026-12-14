@@ -105,17 +105,21 @@ function saveWater(k, water) {
 
 // ---------- actions ----------
 function addEntry(item, qty, meal) {
-  const entries = (state.days.get(state.date) || []).map(e => ({ ...e }));
-  entries.push({ id: uid(), name: item.name, ...nutrients(item), qty, meal });
-  saveDay(state.date, entries);
+  const k = state.date, id = uid();
+  const entries = (state.days.get(k) || []).map(e => ({ ...e }));
+  entries.push({ id, name: item.name, ...nutrients(item), qty, meal });
+  saveDay(k, entries);
+  showToast(`Added "${item.name}" to ${meal}`, () =>
+    saveDay(k, (state.days.get(k) || []).filter(e => e.id !== id).map(e => ({ ...e }))));
 }
 
 // ---------- undo ----------
 // One undo slot: the most recent delete. Shown as a toast for 8 seconds.
 let undoTimer = null;
-function offerUndo(label, restore) {
+function offerUndo(label, restore) { showToast(`Deleted ${label}`, restore); }
+function showToast(text, restore) {
   clearTimeout(undoTimer);
-  $("toastText").textContent = `Deleted ${label}`;
+  $("toastText").textContent = text;
   $("toast").hidden = false;
   $("toastUndo").onclick = () => { hideToast(); restore(); };
   undoTimer = setTimeout(hideToast, 8000);
@@ -197,19 +201,37 @@ function renderTotals() {
   const entries = state.days.get(state.date) || [];
   const t = sum(entries);
   const targets = state.settings && state.settings.targets;
-  $("totals").innerHTML = METRICS.map(m => {
+  const cg = targets ? targets.cal : null;
+  const cpct = cg ? Math.min(100, t.cal / cg * 100) : 0;
+  const cover = cg != null && t.cal > cg;
+  const R = 34, C = 2 * Math.PI * R;
+  const hero = `<div class="hero">
+      <div>
+        <div class="hero-label">Calories ${cover ? "over" : "left"}</div>
+        <div class="hero-num${cover ? " over" : ""}">${cg == null ? "-" : fmt(Math.abs(cg - t.cal))}</div>
+      </div>
+      <svg class="ring" viewBox="0 0 80 80" role="img" aria-label="${Math.round(cpct)}% of calorie goal">
+        <circle cx="40" cy="40" r="${R}" class="ring-bg"/>
+        <circle cx="40" cy="40" r="${R}" class="ring-fg${cover ? " over" : ""}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - cpct / 100)}" transform="rotate(-90 40 40)"/>
+        <text x="40" y="45" text-anchor="middle">${Math.round(cg ? t.cal / cg * 100 : 0)}%</text>
+      </svg>
+    </div>
+    <div class="hero-stats">
+      <div><span>Goal</span><b>${cg == null ? "-" : fmt(cg)}</b></div>
+      <div><span>Eaten</span><b>${fmt(t.cal)}</b></div>
+      <div><span>${cover ? "Over" : "Left"}</span><b>${cg == null ? "-" : fmt(Math.abs(cg - t.cal))}</b></div>
+    </div>`;
+  const rows = METRICS.filter(m => m.key !== "cal").map(m => {
     const goal = targets ? targets[m.key] : null;
     const pct = goal ? Math.min(100, (t[m.key] / goal) * 100) : 0;
-    const over = goal && t[m.key] > goal;
-    const left = goal == null ? "No target set" :
-      over ? `${fmt(t[m.key] - goal)}${m.unit} over` : `${fmt(goal - t[m.key])}${m.unit} left`;
-    return `<div class="metric">
-      <div class="name">${m.name}</div>
-      <div class="num">${fmt(t[m.key])}${m.unit}${goal != null ? ` <small>/ ${fmt(goal)}${m.unit}</small>` : ""}</div>
+    const over = goal != null && t[m.key] > goal;
+    return `<div class="mrow">
+      <div class="mrow-top"><span><i class="dot" style="background:${m.color}"></i>${m.name}</span>
+        <span class="mrow-val${over ? " over" : ""}"><b>${fmt(t[m.key])}${m.unit}</b>${goal != null ? ` / ${fmt(goal)}${m.unit}` : ""}</span></div>
       <div class="bar"><i style="width:${pct}%; background:${over ? "var(--over)" : m.color}"></i></div>
-      <div class="left${over ? " over" : ""}">${left}</div>
     </div>`;
   }).join("");
+  $("totals").innerHTML = hero + `<div class="mrows">${rows}</div>`;
   $("microTotals").innerHTML = MICROS.map(m => {
     const goal = targets ? targets[m.key] : null;
     const pct = goal ? Math.min(100, (t[m.key] / goal) * 100) : 0;
@@ -293,7 +315,7 @@ function renderHistory() {
     <thead><tr><th>Day</th><th>Calories</th><th></th><th>P</th><th>C</th><th>F</th><th>Water</th></tr></thead>
     <tbody>${rows.map(({ k, t }) => {
       const over = goal && t.cal > goal;
-      const label = k === today ? "Today" : parseKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+      const label = k === today ? "Today" : parseKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
       return `<tr class="click" data-day="${k}">
         <td>${label}</td><td>${t.cal ? fmt(t.cal) : "-"}</td>
         <td class="histbar"><div class="bar"><i style="width:${(t.cal / maxCal) * 100}%; background:${over ? "var(--over)" : "var(--cal)"}"></i></div></td>
@@ -492,7 +514,7 @@ $("log").onclick = e => {
 
 $("history").onclick = e => {
   const row = e.target.closest("[data-day]");
-  if (row) { state.date = row.dataset.day; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if (row) { state.date = row.dataset.day; render(); location.hash = "today"; }
 };
 
 // ---------- OSU dining ----------
@@ -920,14 +942,15 @@ function renderWeight() {
   $("weightForm").querySelector("button").disabled = !state.ready;
 }
 
-export const TABS = ["food", "weight"];
+export const TABS = ["today", "food", "history", "weight"];
 export function showTab(name) {
   document.querySelectorAll("#cal .subtab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.page === name)));
-  $("page-food").hidden = name !== "food";
-  $("page-weight").hidden = name !== "weight";
-  $("datenav").hidden = name !== "food";
+  for (const t of TABS) $("page-" + t).hidden = name !== t;
+  $("datenav").hidden = name !== "today" && name !== "food";
+  $("fab").hidden = name !== "today";
   renderWeight();
 }
+$("fab").onclick = () => { location.hash = "food"; };
 
 document.querySelectorAll("#cal .subtab").forEach(b => b.onclick = () => { location.hash = b.dataset.page; });
 $("rangeTabs").onclick = e => {
