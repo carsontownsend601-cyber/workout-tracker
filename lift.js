@@ -99,9 +99,21 @@ function getDraft(exId, i) {
   const d = S.draft[exId] && S.draft[exId][i];
   return d || { w: prefill(findEx(exId), i), r: '' };
 }
+/* Unsaved sets live on this device until the session is confirmed, so a page reload keeps them. */
+const DRAFT_KEY = 'liftlog.draft';
+function saveDraft() {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ day: S.day, date: S.date, draft: S.draft })); } catch (e) { /* storage blocked: draft stays in memory only */ }
+}
+function restoreDraft() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { /* storage blocked */ }
+  if (!d || !Object.keys(d.draft).length) return;
+  S.draft = d.draft; S.day = d.day; S.date = d.date;
+}
 function setDraft(exId, i, k, v) {
   const cur = getDraft(exId, i);
   (S.draft[exId] || (S.draft[exId] = []))[i] = { ...cur, [k]: v };
+  saveDraft();
 }
 function repsOf(s, side) { return isUni(s) ? (side === 'L' ? s.rl : side === 'R' ? s.rr : Math.max(s.rl, s.rr)) : s.r; }
 function metricVal(sets, side) {
@@ -356,6 +368,7 @@ function commitSession() {
   enqueue(() => store.saveSession(clone(s)));
   S.msg = `Saved ${r.n} ${r.n === 1 ? 'set' : 'sets'}.`;
   S.day = r.day === 'A' ? 'P' : 'A';
+  saveDraft();
   S.review = null;
   render(); window.scrollTo(0, 0);
 }
@@ -444,7 +457,7 @@ document.getElementById('liftApp').addEventListener('input', e => {
     else ex[f] = t.value;
     schedulePlanSave(); return;
   }
-  if (t.id === 'date' && t.value) { S.date = t.value; return; }
+  if (t.id === 'date' && t.value) { S.date = t.value; saveDraft(); return; }
   if (t.id === 'exsel') { S.exId = t.value; S.selIdx = null; render(); }
 });
 
@@ -454,7 +467,7 @@ function onAct(e) {
   const act = b.dataset.act, v = b.dataset.v, id = b.dataset.id;
   if (S.pending && !(act === 'delsess' || act === 'delex')) S.pending = null;
   if (act === 'tab') go(v);
-  else if (act === 'day') { S.day = v; S.msg = ''; render(); }
+  else if (act === 'day') { S.day = v; S.msg = ''; saveDraft(); render(); }
   else if (act === 'save') saveSession();
   else if (act === 'confirm') commitSession();
   else if (act === 'back') { S.review = null; render(); window.scrollTo(0, 0); }
@@ -511,6 +524,7 @@ document.getElementById('lift').addEventListener('keydown', e => {
     S.sessions = d.sessions.sort(cmp);
     const last = S.sessions[S.sessions.length - 1];
     if (last) S.day = last.day === 'A' ? 'P' : 'A';
+    restoreDraft();
     S.ready = true;
     renderStatus(); render();
   } catch (e) {
