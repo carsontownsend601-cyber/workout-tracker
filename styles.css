@@ -37,7 +37,7 @@ button { cursor: pointer; }
 /* bottom icon bar, one per app */
 body { padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
 .bottomnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; background: var(--card); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
-.bottomnav-in { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); }
+.bottomnav-in { max-width: 520px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .navbtn { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0 !important; background: none !important; color: var(--muted); font-size: 11px; font-weight: 600; padding: 4px 0 !important; min-height: 52px; border-radius: 12px !important; }
 .navbtn svg { width: 40px; height: 28px; padding: 3px 9px; border-radius: 99px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .navbtn[aria-selected="true"] { color: var(--accent); }
@@ -193,8 +193,11 @@ body { padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
 #cal .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 #cal .check { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
 #cal .check input { width: auto; accent-color: var(--accent); }
-#cal .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
-#cal .tabs button { border-radius: 99px; padding: 5px 12px; font-size: 13px; }
+#cal .tabs { display: flex; gap: 4px; margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
+#cal .tabs::-webkit-scrollbar { display: none; }
+#cal #addCard .tabs { display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; }
+#cal #addCard .tabs button { padding: 8px 2px; font-size: 12px; }
+#cal .tabs button { border-radius: 99px; padding: 7px 12px; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
 #cal .tabs button.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
 #cal .saved-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; margin-top: 10px; }
 #cal .saved { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
@@ -281,9 +284,10 @@ body { padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
 #cal .hero-stats { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 12px 0 4px; }
 #cal .hero-stats span { display: block; font-size: 12px; color: var(--muted); }
 #cal .hero-stats b { font-size: 17px; }
-#cal .mrows { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
-#cal .mrow-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 15px; }
-#cal .mrow-top .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
-#cal .mrow-val { color: var(--muted); font-size: 14px; }
-#cal .mrow-val b { color: var(--ink); }
-#cal .mrow-val.over b { color: var(--over); }
+#cal .mrings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 16px; text-align: center; }
+#cal .mring svg { width: 100%; max-width: 72px; height: auto; display: block; margin: 0 auto; }
+#cal .mring svg text { fill: var(--ink); font: 700 13px var(--body); }
+#cal .mring-name { font-size: 12px; font-weight: 600; margin-top: 4px; }
+#cal .mring-val { font-size: 11px; color: var(--muted); white-space: nowrap; }
+#cal .mring-val b { color: var(--ink); font-weight: 600; }
+#cal .mring-val.over b { color: var(--over); }

@@ -186,7 +186,6 @@ function renderWater() {
   const oz = waterOz(state.date), goal = waterGoal();
   $("waterNum").textContent = `${fmt(oz)} / ${fmt(goal)} oz`;
   $("waterSub").textContent = oz >= goal ? "Goal met" : `${fmt(goal - oz)} oz to go (${Math.round(oz / goal * 100)}%)`;
-  $("waterBar").style.width = Math.min(100, oz / goal * 100) + "%";
   if (document.activeElement !== $("waterGoal")) $("waterGoal").value = goal;
   $("waterForm").querySelectorAll("button").forEach(b => b.disabled = !state.ready);
   $("waterUndo").disabled = !state.ready || !(state.water.get(state.date) || []).length;
@@ -221,17 +220,27 @@ function renderTotals() {
       <div><span>Eaten</span><b>${fmt(t.cal)}</b></div>
       <div><span>${cover ? "Over" : "Left"}</span><b>${cg == null ? "-" : fmt(Math.abs(cg - t.cal))}</b></div>
     </div>`;
-  const rows = METRICS.filter(m => m.key !== "cal").map(m => {
-    const goal = targets ? targets[m.key] : null;
-    const pct = goal ? Math.min(100, (t[m.key] / goal) * 100) : 0;
-    const over = goal != null && t[m.key] > goal;
-    return `<div class="mrow">
-      <div class="mrow-top"><span><i class="dot" style="background:${m.color}"></i>${m.name}</span>
-        <span class="mrow-val${over ? " over" : ""}"><b>${fmt(t[m.key])}${m.unit}</b>${goal != null ? ` / ${fmt(goal)}${m.unit}` : ""}</span></div>
-      <div class="bar"><i style="width:${pct}%; background:${over ? "var(--over)" : m.color}"></i></div>
+  // Row of small rings: protein, carbs, fat, then water.
+  const small = [
+    ...METRICS.filter(m => m.key !== "cal").map(m => ({ name: m.name, val: t[m.key], goal: targets ? targets[m.key] : null, unit: m.unit, color: m.color, overIsBad: true })),
+    { name: "Water", val: waterOz(state.date), goal: waterGoal(), unit: " oz", color: "var(--water)", overIsBad: false },
+  ];
+  const r = 26, c = 2 * Math.PI * r;
+  const rings = small.map(x => {
+    const pct = x.goal ? Math.min(100, x.val / x.goal * 100) : 0;
+    const over = x.overIsBad && x.goal != null && x.val > x.goal;
+    const col = over ? "var(--over)" : x.color;
+    return `<div class="mring">
+      <svg viewBox="0 0 64 64" role="img" aria-label="${x.name}: ${fmt(x.val)}${x.unit}${x.goal != null ? ` of ${fmt(x.goal)}${x.unit}` : ""}">
+        <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
+        <circle cx="32" cy="32" r="${r}" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct / 100)}" transform="rotate(-90 32 32)"/>
+        <text x="32" y="37" text-anchor="middle">${Math.round(pct)}%</text>
+      </svg>
+      <div class="mring-name">${x.name}</div>
+      <div class="mring-val${over ? " over" : ""}"><b>${fmt(x.val)}</b>${x.goal != null ? `/${fmt(x.goal)}` : ""}${x.unit.trim()}</div>
     </div>`;
   }).join("");
-  $("totals").innerHTML = hero + `<div class="mrows">${rows}</div>`;
+  $("totals").innerHTML = hero + `<div class="mrings">${rings}</div>`;
   $("microTotals").innerHTML = MICROS.map(m => {
     const goal = targets ? targets[m.key] : null;
     const pct = goal ? Math.min(100, (t[m.key] / goal) * 100) : 0;
@@ -448,7 +457,7 @@ $("search").oninput = renderSaved;
 
 document.querySelectorAll("#cal [data-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("#cal [data-tab]").forEach(x => x.classList.toggle("on", x === b));
-  for (const t of ["new", "saved", "meals"]) $("tab-" + t).hidden = b.dataset.tab !== t;
+  for (const t of ["new", "saved", "meals", "osu"]) $("tab-" + t).hidden = b.dataset.tab !== t;
 });
 
 $("targetsForm").addEventListener("input", e => {
@@ -942,15 +951,18 @@ function renderWeight() {
   $("weightForm").querySelector("button").disabled = !state.ready;
 }
 
-export const TABS = ["today", "food", "history", "weight"];
+export const TABS = ["today", "history", "weight"];
 export function showTab(name) {
   document.querySelectorAll("#cal .subtab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.page === name)));
   for (const t of TABS) $("page-" + t).hidden = name !== t;
-  $("datenav").hidden = name !== "today" && name !== "food";
+  $("datenav").hidden = name !== "today";
   $("fab").hidden = name !== "today";
   renderWeight();
 }
-$("fab").onclick = () => { location.hash = "food"; };
+$("fab").onclick = () => {
+  if ($("addCard").classList.contains("collapsed")) $("addCard").querySelector("h2").click();
+  $("addCard").scrollIntoView({ behavior: "smooth", block: "start" });
+};
 
 document.querySelectorAll("#cal .subtab").forEach(b => b.onclick = () => { location.hash = b.dataset.page; });
 $("rangeTabs").onclick = e => {
@@ -1018,12 +1030,12 @@ document.querySelectorAll("#cal section.card").forEach(sec => {
     sec.classList.toggle("collapsed", collapsed);
     h2.setAttribute("aria-expanded", String(!collapsed));
   };
-  set(!!(ui.collapsed && ui.collapsed[key]));
+  const startsClosed = sec.id === "addCard";
+  set(startsClosed || !!(ui.collapsed && ui.collapsed[key]));
   const toggle = () => {
     const collapsed = !sec.classList.contains("collapsed");
     set(collapsed);
-    ui.collapsed = { ...(ui.collapsed || {}), [key]: collapsed };
-    saveUi(ui);
+    if (!startsClosed) { ui.collapsed = { ...(ui.collapsed || {}), [key]: collapsed }; saveUi(ui); }
     if (!collapsed) renderWeight();
   };
   h2.onclick = toggle;
