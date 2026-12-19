@@ -236,15 +236,12 @@ function historyHtml() {
 
 function dkey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
-function streak(trained) {
-  const d = new Date(); let count = 0, rest = 0;
+// Trained days in a row since the last day without a session. Today only counts as rest once it's over.
+function daysSinceRest(trained) {
+  const d = new Date();
   if (!trained.has(dkey(d))) d.setDate(d.getDate() - 1);
-  const earliest = S.sessions.length ? S.sessions[0].date : dkey(d);
-  while (dkey(d) >= earliest) {
-    if (trained.has(dkey(d))) { count++; rest = 0; }
-    else if (++rest > 1) break;
-    d.setDate(d.getDate() - 1);
-  }
+  let count = 0;
+  while (trained.has(dkey(d))) { count++; d.setDate(d.getDate() - 1); }
   return count;
 }
 
@@ -280,16 +277,15 @@ function calendarView() {
   const first = S.sessions.length ? Math.min(now, Number(S.sessions[0].date.slice(0, 4))) : now;
   let years = '';
   for (let y = now; y >= first; y--) years += yearBlock(y, trained, y === now);
-  const flame = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2c.6 3.2-1.2 5-2.6 6.6C8 10.2 7 11.7 7 14a5 5 0 0 0 10 0c0-1.6-.6-3-1.5-4.2-.3 1.3-1 2.2-2 2.6.4-3.4-.4-7.4-1.5-10.4Zm0 18a2.6 2.6 0 0 1-2.6-2.6c0-1.3.8-2.3 1.7-3.2.2.9.7 1.6 1.5 2 .2-.9.6-1.6 1.2-2.2.5.8.8 1.6.8 2.4A2.6 2.6 0 0 1 12 20Z"/></svg>';
   const sel = S.calDay ? S.sessions.filter(s => s.date === S.calDay) : [];
   const detail = sel.length ? sel.map(s => !Object.keys(s.entries).length ? `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <p class="muted">Gym day with no sets logged here.</p>` : `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <ul class="hist">${Object.keys(s.entries).map(id => `<li><span><span class="what">${esc(s.entries[id].name)}</span><br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
       <button class="link" data-act="caledit" data-id="${s.id}">Edit session</button>`).join('')
     : '<p class="muted small" style="margin-top:14px">Tap a red square to see that session.</p>';
-  const st = streak(trained);
+  const since = daysSinceRest(trained);
   return `<div class="hm">
-      <div class="hm-top"><h2>Gym days</h2><span class="hm-streak" title="Day streak. One rest day in a row keeps it going.">${flame}${st}</span></div>
+      <div class="hm-top"><h2>Gym days</h2><span class="hm-rest"><b>${since}</b>${since === 1 ? 'day' : 'days'} since rest</span></div>
       ${years}
     </div>
     ${detail}`;

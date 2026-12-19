@@ -127,7 +127,8 @@ body { padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
 #lift .hm { background: var(--card); border: 1px solid var(--line); color: var(--on-bar); border-radius: var(--radius); padding: 16px 14px 6px; }
 #lift .hm-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 #lift .hm-top h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-#lift .hm-streak { display: flex; align-items: center; gap: 4px; color: var(--coral); font-weight: 700; font-size: 22px; }
+#lift .hm-rest { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 600; color: var(--bar-muted); }
+#lift .hm-rest b { font-size: 26px; font-weight: 700; color: var(--accent); }
 #lift .hm-year { padding: 14px 0 12px; }
 #lift .hm-yhead { display: flex; justify-content: space-between; align-items: baseline; }
 #lift .hm-yhead h3 { margin: 0; font-size: 18px; font-weight: 700; }
