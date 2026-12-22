@@ -24,7 +24,7 @@ async function open(width) {
   page.problems = [];
   page.on('console', m => { if (m.type() === 'error') page.problems.push(m.text()); });
   page.on('pageerror', e => page.problems.push(e.message));
-  await page.route('**/firebase.js', async r => r.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('tests/fake-firebase.js', ROOT)) }));
+  await page.route(/\/firebase\.js/, async r => r.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('tests/fake-firebase.js', ROOT)) }));
   await page.route(/gstatic|googleapis/, r => r.fulfill({ contentType: 'text/css', body: '' }));
   await page.goto(base);
   await page.waitForSelector('#startWorkout');
