@@ -1,5 +1,5 @@
 import { dateKey } from './stats.js';
-import { getSettings, saveSettings } from './calories.js';
+import { getSettings, saveSettings } from './food-data.js';
 import { exportAll } from './backup.js';
 
 export const DEFAULT_REST_SEC = 120;

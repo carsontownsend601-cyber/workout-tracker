@@ -8,25 +8,33 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=0267cf30">
+<link rel="stylesheet" href="styles.css?v=4ca0ab0b">
 <script type="importmap">
 { "imports": {
-  "./backup.js": "./backup.js?v=0267cf30",
-  "./bodymap.js": "./bodymap.js?v=0267cf30",
-  "./calories.js": "./calories.js?v=0267cf30",
-  "./exercise.js": "./exercise.js?v=0267cf30",
-  "./firebase.js": "./firebase.js?v=0267cf30",
-  "./home.js": "./home.js?v=0267cf30",
-  "./library.js": "./library.js?v=0267cf30",
-  "./lift-data.js": "./lift-data.js?v=0267cf30",
-  "./lift.js": "./lift.js?v=0267cf30",
-  "./muscles.js": "./muscles.js?v=0267cf30",
-  "./picker.js": "./picker.js?v=0267cf30",
-  "./rest.js": "./rest.js?v=0267cf30",
-  "./settings.js": "./settings.js?v=0267cf30",
-  "./stats.js": "./stats.js?v=0267cf30",
-  "./status.js": "./status.js?v=0267cf30",
-  "./workout.js": "./workout.js?v=0267cf30"
+  "./addfood.js": "./addfood.js?v=4ca0ab0b",
+  "./backup.js": "./backup.js?v=4ca0ab0b",
+  "./bodymap.js": "./bodymap.js?v=4ca0ab0b",
+  "./calories.js": "./calories.js?v=4ca0ab0b",
+  "./exercise.js": "./exercise.js?v=4ca0ab0b",
+  "./firebase.js": "./firebase.js?v=4ca0ab0b",
+  "./food-data.js": "./food-data.js?v=4ca0ab0b",
+  "./foodform.js": "./foodform.js?v=4ca0ab0b",
+  "./home.js": "./home.js?v=4ca0ab0b",
+  "./library.js": "./library.js?v=4ca0ab0b",
+  "./lift-data.js": "./lift-data.js?v=4ca0ab0b",
+  "./lift.js": "./lift.js?v=4ca0ab0b",
+  "./meals.js": "./meals.js?v=4ca0ab0b",
+  "./muscles.js": "./muscles.js?v=4ca0ab0b",
+  "./nutrition.js": "./nutrition.js?v=4ca0ab0b",
+  "./osu.js": "./osu.js?v=4ca0ab0b",
+  "./picker.js": "./picker.js?v=4ca0ab0b",
+  "./rest.js": "./rest.js?v=4ca0ab0b",
+  "./scanner.js": "./scanner.js?v=4ca0ab0b",
+  "./settings.js": "./settings.js?v=4ca0ab0b",
+  "./stats.js": "./stats.js?v=4ca0ab0b",
+  "./status.js": "./status.js?v=4ca0ab0b",
+  "./toast.js": "./toast.js?v=4ca0ab0b",
+  "./workout.js": "./workout.js?v=4ca0ab0b"
 } }
 </script>
 </head>
@@ -142,95 +150,6 @@
     </form>
   </section>
 
-  <section class="card" id="addCard">
-    <h2>Add food</h2>
-    <div class="tabs">
-      <button data-tab="new" class="on">New food</button>
-      <button data-tab="saved">My foods</button>
-      <button data-tab="meals">My meals</button>
-      <button data-tab="osu">OSU dining</button>
-    </div>
-    <div id="tab-new">
-      <form class="grid" id="addForm" autocomplete="off">
-        <label class="name-field">Food<input name="name" required placeholder="Grilled chicken"></label>
-        <label>Calories<input name="cal" type="number" min="0" step="any" required></label>
-        <label>Protein g<input name="p" type="number" min="0" step="any" required></label>
-        <label>Carbs g<input name="c" type="number" min="0" step="any" required></label>
-        <label>Fat g<input name="f" type="number" min="0" step="any" required></label>
-        <div class="full row">
-          <label style="width:90px">Servings<input name="qty" type="number" min="0.1" step="any" value="1" required></label>
-          <label style="width:140px">Meal<select name="meal"></select></label>
-          <label class="check" style="margin-top:16px"><input type="checkbox" name="save" checked> Save to my foods</label>
-          <button class="primary" type="submit" style="margin-top:16px; margin-left:auto">Add</button>
-        </div>
-        <details class="full more">
-          <summary>More nutrients (optional)</summary>
-          <div class="micro-fields">
-            <label>Fiber g<input name="fib" type="number" min="0" step="any"></label>
-            <label>Sugar g<input name="sug" type="number" min="0" step="any"></label>
-            <label>Sodium mg<input name="na" type="number" min="0" step="any"></label>
-            <label>Sat fat g<input name="sat" type="number" min="0" step="any"></label>
-            <label>Potassium mg<input name="k" type="number" min="0" step="any"></label>
-            <label>Cholesterol mg<input name="chol" type="number" min="0" step="any"></label>
-          </div>
-        </details>
-        <div class="full note">Enter numbers for one serving. Blank micros count as unknown.</div>
-      </form>
-    </div>
-    <div id="tab-saved" hidden>
-      <div class="row">
-        <input id="search" placeholder="Search my foods" style="flex:1; min-width:160px">
-        <label style="width:150px">Log to<select id="savedMeal"></select></label>
-      </div>
-      <div class="saved-list" id="savedList"></div>
-    </div>
-    <div id="tab-meals" hidden>
-      <div id="mealsView">
-        <div class="row">
-          <label style="width:150px">Log to<select id="mealsMeal"></select></label>
-          <button class="primary" id="newMeal" style="margin-top:16px; margin-left:auto">New meal</button>
-        </div>
-        <div class="saved-list" id="mealsList"></div>
-      </div>
-      <div id="builder" hidden>
-        <div class="row">
-          <label style="flex:1; min-width:180px">Meal name<input id="bName" placeholder="Post-lift Scott plate" maxlength="80"></label>
-          <label style="width:140px">Category<select id="bCat"></select></label>
-        </div>
-        <div class="builder-items" id="bItems"></div>
-        <div class="row" style="justify-content:space-between; margin:8px 0 14px">
-          <span class="note">Meal total</span><span class="mono" id="bTotal"></span>
-        </div>
-        <div class="note" style="margin-bottom:6px">Add items from</div>
-        <div class="row">
-          <select id="bSource" style="flex:2; min-width:180px"></select>
-          <select id="bMenu" style="flex:1; min-width:120px" hidden></select>
-          <input id="bSearch" placeholder="Search" style="flex:1; min-width:120px">
-        </div>
-        <div class="saved-list" id="bResults"></div>
-        <div class="row" style="justify-content:flex-end; margin-top:14px">
-          <button id="bCancel">Cancel</button>
-          <button class="primary" id="bSave">Save meal</button>
-        </div>
-      </div>
-    </div>
-    <div id="tab-osu" hidden>
-      <div class="row">
-        <label style="flex:2; min-width:200px">Where are you eating?<select id="osuLoc"><option value="">Choose a location</option></select></label>
-        <label style="flex:1; min-width:130px" id="osuMenuWrap" hidden>Menu<select id="osuMenu"></select></label>
-        <label style="width:140px">Meal<select id="osuMeal"></select></label>
-      </div>
-      <div id="osuBody" hidden>
-        <div class="row" style="margin-top:10px">
-          <input id="osuSearch" placeholder="Search this menu" style="flex:1; min-width:160px">
-          <label class="check"><input type="checkbox" id="osuAllWeek"> Show all week</label>
-        </div>
-        <div class="osu-list" id="osuList"></div>
-      </div>
-      <div class="note" id="osuNote" style="margin-top:10px"></div>
-    </div>
-  </section>
-
   <section class="card">
     <h2>Food log</h2>
     <div id="log"></div>
@@ -239,6 +158,11 @@
 
   <div id="page-history" hidden>
 
+  <section class="card">
+    <h2>This week's average</h2>
+    <div class="totals" id="weekAvg"></div>
+    <p class="note" id="weekNote"></p>
+  </section>
   <section class="card">
     <h2>Last 14 days</h2>
     <div id="history"></div>
@@ -253,13 +177,85 @@
   <button type="button" class="ghost" id="toastClose" aria-label="Dismiss">&times;</button>
 </div>
 
+<div class="dialog-bg" id="addSheet">
+  <div class="dialog sheet">
+    <div class="sheet-head"><h2>Add food</h2><button type="button" class="ghost" id="addClose" aria-label="Close">&times;</button></div>
+    <div class="sheet-view" data-view="list">
+      <form class="row" id="foodSearchForm" autocomplete="off">
+        <input type="search" id="foodSearch" placeholder="Search" aria-label="Search foods">
+        <button type="button" id="scanOpen" aria-label="Scan a barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M13.5 9v6M16 9v6"/></svg></button>
+      </form>
+      <div class="tabs" id="addTabs">
+        <button type="button" data-tab="recent">Recent</button>
+        <button type="button" data-tab="foods">My foods</button>
+        <button type="button" data-tab="meals">My meals</button>
+        <button type="button" data-tab="osu">OSU dining</button>
+      </div>
+      <div id="osuControls" hidden>
+        <div class="row">
+          <label class="grow">Where are you eating?<select id="osuLoc"><option value="">Choose a location</option></select></label>
+          <label id="osuMenuWrap" hidden>Menu<select id="osuMenu"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="osuAllWeek"> Show all week</label>
+        <p class="note" id="osuNote"></p>
+      </div>
+      <div class="food-list" id="foodList"></div>
+      <div class="row end"><button type="button" id="newMeal">New meal</button><button type="button" id="newFood">New food</button></div>
+    </div>
+    <form class="sheet-view" data-view="amount" id="amountForm" autocomplete="off" hidden>
+      <h3 id="amountName"></h3>
+      <p class="note" id="amountServing"></p>
+      <div class="unit" id="unitWrap" role="radiogroup" aria-label="Unit">
+        <label><input type="radio" name="unit" value="servings" checked><span>Servings</span></label>
+        <label><input type="radio" name="unit" value="g"><span>Grams</span></label>
+      </div>
+      <div class="row">
+        <label class="grow">Amount<input type="number" name="qty" inputmode="decimal" min="0.01" step="any" required></label>
+        <label class="grow">Meal<select name="meal"></select></label>
+      </div>
+      <div class="hero-stats four" id="amountTotals" aria-live="polite"></div>
+      <label class="check" id="keepWrap"><input type="checkbox" name="keep"> <span id="keepText"></span></label>
+      <div class="row end">
+        <button type="button" class="ghost" id="amountDelete">Delete</button>
+        <button type="button" id="amountEdit">Edit</button>
+        <button type="button" data-back>Back</button>
+        <button type="submit" class="primary">Add</button>
+      </div>
+    </form>
+    <div class="sheet-view" data-view="scan" hidden>
+      <video id="scanVideo" playsinline muted></video>
+      <p id="scanMsg" role="status"></p>
+      <div class="row end"><button type="button" data-back>Back</button></div>
+    </div>
+    <div class="sheet-view" data-view="builder" hidden>
+      <div class="row">
+        <label class="grow">Meal name<input id="bName" maxlength="80"></label>
+        <label>Category<select id="bCat"></select></label>
+      </div>
+      <label>Makes how many servings<input id="bYield" type="number" inputmode="decimal" min="0.1" step="any"></label>
+      <div class="builder-items" id="bItems"></div>
+      <div class="row between"><span class="note">One serving</span><b id="bTotal"></b></div>
+      <div class="row">
+        <label class="grow">Add items from<select id="bSource"></select></label>
+        <select id="bMenu" aria-label="Menu" hidden></select>
+      </div>
+      <input id="bSearch" type="search" placeholder="Search" aria-label="Search items to add">
+      <div class="food-list" id="bResults"></div>
+      <p class="note warn" id="bMsg" role="alert"></p>
+      <div class="row end"><button type="button" id="bCancel">Cancel</button><button type="button" class="primary" id="bSave">Save meal</button></div>
+    </div>
+  </div>
+</div>
+
 <div class="dialog-bg" id="foodDialog">
   <form class="dialog" id="foodForm" autocomplete="off">
     <h2 id="foodDialogTitle">Edit food</h2>
+    <p class="note warn" id="foodWhy" role="status"></p>
     <div class="note">Numbers are for one serving. Leave a micro blank if unknown.</div>
-    <div class="row" style="margin-top:12px">
-      <label style="flex:1; min-width:180px">Name<input name="name" required maxlength="80"></label>
-      <label style="width:140px" id="foodCatWrap">Category<select name="cat"></select></label>
+    <label style="margin-top:12px">Name<input name="name" required maxlength="120"></label>
+    <div class="fields" id="foodDetails" style="margin-bottom:0">
+      <label>Category<select name="cat"></select></label>
+      <label>One serving, g (optional)<input name="servingG" type="number" inputmode="decimal" min="0.1" step="any"></label>
     </div>
     <div class="fields" style="grid-template-columns: repeat(4, 1fr)">
       <label>Calories<input name="cal" type="number" min="0" step="any" required></label>
@@ -275,9 +271,10 @@
       <label>Potassium mg<input name="k" type="number" min="0" step="any"></label>
       <label>Cholesterol mg<input name="chol" type="number" min="0" step="any"></label>
     </div>
+    <label class="check" id="foodSaveWrap"><input type="checkbox" name="save"> Save to my foods</label>
     <div class="row" style="justify-content:flex-end">
       <button type="button" id="foodCancel">Cancel</button>
-      <button type="submit" class="primary">Save</button>
+      <button type="submit" class="primary">Done</button>
     </div>
   </form>
 </div>
@@ -387,6 +384,6 @@
   <button class="navbtn" data-tab="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-7"/></svg><span>Progress</span></button>
 </div></nav>
 
-<script type="module" src="app.js?v=0267cf30"></script>
+<script type="module" src="app.js?v=4ca0ab0b"></script>
 </body>
 </html>

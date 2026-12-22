@@ -3,7 +3,7 @@ import { data, DAY, addSession, replaceSession, saveLibraryEntries, exInfo, find
 import { compareSession, compareSet, daysSinceRest, isUni, lastEntry, lastNote, lastSameDay, moveUp, netProgression, prFlags, sessionPrs, setsBefore, totalVolume, workingSets, workoutSeconds } from './stats.js';
 import { pickExercise } from './picker.js';
 import { startRest, stopRest, keepAwake } from './rest.js';
-import { getSettings } from './calories.js';
+import { getSettings } from './food-data.js';
 import { DEFAULT_REST_SEC } from './settings.js';
 
 const DRAFT_KEY = 'liftlog.draft';

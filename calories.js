@@ -1,165 +1,33 @@
-import { F, fs, userCol } from "./firebase.js";
+// The Food pages (today and history) and the body weight page. Adding food lives in addfood.js.
+import { addEntries, entriesOn, esc, importBackup, onFood, removeEntry, saveSettings, saveWater, saveWeights, state } from "./food-data.js";
+import { openAddFood } from "./addfood.js";
 import { setStatus, clearStatus } from "./status.js";
-import { dateKey, parseKey, shiftKey, weightSeries } from "./stats.js";
+import { showToast } from "./toast.js";
+import { fmt, MEALS, METRICS, MICROS, round, sum, weekAverage } from "./nutrition.js";
+import { dateKey, parseKey, shiftKey, weekStart, weightSeries } from "./stats.js";
 
-const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
-const METRICS = [
-  { key: "cal", name: "Calories", unit: "", color: "var(--ink)" },
-  { key: "p", name: "Protein", unit: "g", color: "var(--p)" },
-  { key: "c", name: "Carbs", unit: "g", color: "var(--c)" },
-  { key: "f", name: "Fat", unit: "g", color: "var(--f)" },
-];
-// kind "min": a goal to reach. kind "max": a limit to stay under.
-const MICROS = [
-  { key: "fib", name: "Fiber", unit: "g", kind: "min" },
-  { key: "sug", name: "Sugar", unit: "g", kind: "max" },
-  { key: "na", name: "Sodium", unit: "mg", kind: "max" },
-  { key: "sat", name: "Sat fat", unit: "g", kind: "max" },
-  { key: "k", name: "Potassium", unit: "mg", kind: "min" },
-  { key: "chol", name: "Cholesterol", unit: "mg", kind: "max" },
-];
-const NUTRIENTS = [...METRICS, ...MICROS];
-
-const state = {
-  settings: null,        // { targets: {cal,p,c,f} | null, foods: [] }
-  days: new Map(),       // dateKey -> entries[]
-  water: new Map(),      // dateKey -> oz amounts[]
-  date: dateKey(new Date()),
-  ready: false,
-};
-
-// ---------- helpers ----------
-function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
-function round(n) { return Math.round(n * 10) / 10; }
-function fmt(n) { return Number.isInteger(round(n)) ? String(round(n)) : round(n).toFixed(1); }
-function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-// Micros may be null (unknown); they count as 0 and the item is tallied in t.missing.
-function sum(entries) {
-  const t = { missing: 0 };
-  for (const n of NUTRIENTS) t[n.key] = 0;
-  for (const e of entries) {
-    for (const n of NUTRIENTS) t[n.key] += (e[n.key] ?? 0) * e.qty;
-    if (MICROS.some(n => e[n.key] == null)) t.missing++;
-  }
-  return t;
-}
-// Copy every nutrient field from an object, keeping unknown micros as null.
-function nutrients(o) {
-  const out = {};
-  for (const n of NUTRIENTS) out[n.key] = o[n.key] ?? null;
-  return out;
-}
-function $(id) { return document.getElementById(id); }
-
-// ---------- storage ----------
-let col = null; // users/{uid}/cal
-function settingsRef() { return F.doc(col, "settings"); }
-function dayRef(k) { return F.doc(col, "day-" + k); }
-
-const queues = {};
-// Writes to one document run in order. Every write replaces the whole document, so none may start before the load.
-function writeDoc(ref, data) {
-  if (!state.ready) throw new Error("Tried to save before your data loaded.");
-  const prev = queues[ref.path] || Promise.resolve();
-  queues[ref.path] = prev.then(() => F.setDoc(ref, data))
-    .then(() => clearStatus(ref.path), e => setStatus(ref.path, "Could not save: " + e.message));
-}
-
-// The loaded settings, or null until they arrive.
-export function getSettings() { return state.ready ? state.settings : null; }
-export function saveSettings(patch) {
-  state.settings = { ...state.settings, ...patch };
-  writeDoc(settingsRef(), state.settings);
-  render();
-}
-
-function saveDay(k, entries) {
-  state.days.set(k, entries);
-  render();
-  writeDoc(dayRef(k), { date: k, entries, water: state.water.get(k) || [] });
-}
-
-// Water is a list of amounts in oz, so the last add can be undone.
-function saveWater(k, water) {
-  state.water.set(k, water);
-  render();
-  writeDoc(dayRef(k), { date: k, entries: state.days.get(k) || [], water });
-}
-
-// ---------- actions ----------
-function addEntry(item, qty, meal) {
-  const k = state.date, id = uid();
-  const entries = (state.days.get(k) || []).map(e => ({ ...e }));
-  entries.push({ id, name: item.name, ...nutrients(item), qty, meal });
-  saveDay(k, entries);
-  showToast(`Added "${item.name}" to ${meal}`, () =>
-    saveDay(k, (state.days.get(k) || []).filter(e => e.id !== id).map(e => ({ ...e }))));
-}
-
-// ---------- undo ----------
-// One undo slot: the most recent delete. Shown as a toast for 8 seconds.
-let undoTimer = null;
-function offerUndo(label, restore) { showToast(`Deleted ${label}`, restore); }
-function showToast(text, restore) {
-  clearTimeout(undoTimer);
-  $("toastText").textContent = text;
-  $("toast").hidden = false;
-  $("toastUndo").onclick = () => { hideToast(); restore(); };
-  undoTimer = setTimeout(hideToast, 8000);
-}
-function hideToast() { clearTimeout(undoTimer); $("toast").hidden = true; }
-
-// Put an item back at its old position in a list.
-function insertAt(list, idx, item) { const out = list.slice(); out.splice(Math.min(idx, out.length), 0, item); return out; }
-
-function removeEntry(id) {
-  const k = state.date;
-  const list = state.days.get(k) || [];
-  const idx = list.findIndex(e => e.id === id);
-  const removed = list[idx];
-  saveDay(k, list.filter(e => e.id !== id).map(e => ({ ...e })));
-  offerUndo(`"${removed.name}" from the log`, () =>
-    saveDay(k, insertAt((state.days.get(k) || []).map(e => ({ ...e })), idx, removed)));
-}
-
-function removeFood(id) {
-  const idx = state.settings.foods.findIndex(f => f.id === id);
-  const removed = state.settings.foods[idx];
-  saveSettings({ foods: state.settings.foods.filter(f => f.id !== id).map(f => ({ ...f })) });
-  offerUndo(`"${removed.name}" from My foods`, () =>
-    saveSettings({ foods: insertAt(state.settings.foods.map(f => ({ ...f })), idx, removed) }));
-}
-
-function copyMeals() { return state.settings.meals.map(m => ({ ...m, items: m.items.map(i => ({ ...i })) })); }
-
-function removeMeal(id) {
-  const idx = state.settings.meals.findIndex(m => m.id === id);
-  const removed = state.settings.meals[idx];
-  saveSettings({ meals: copyMeals().filter(m => m.id !== id) });
-  offerUndo(`"${removed.name}" from My meals`, () => saveSettings({ meals: insertAt(copyMeals(), idx, removed) }));
-}
+const view = { date: dateKey(new Date()) }; // the day shown on the Today page
+const $ = id => document.getElementById(id);
+const shortDate = k => parseKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 // ---------- render ----------
 function render() {
   const today = dateKey(new Date());
-  const d = parseKey(state.date);
-  $("dateLabel").textContent = state.date === today ? "Today" :
+  const d = parseKey(view.date);
+  $("dateLabel").textContent = view.date === today ? "Today" :
     d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  $("next").disabled = state.date >= today;
-  $("today").disabled = state.date === today;
+  $("next").disabled = view.date >= today;
+  $("today").disabled = view.date === today;
 
   const controlsOn = state.ready;
-  document.querySelectorAll("#addForm button, #editTargets").forEach(b => b.disabled = !controlsOn);
+  $("editTargets").disabled = $("fab").disabled = !controlsOn;
+  $("importCard").hidden = !controlsOn || !!state.settings.targets;
 
   renderTotals();
-  renderSaved();
-  renderMeals();
-  renderOsu();
   renderLog();
   renderHistory();
   renderWeight();
   renderWater();
-  document.dispatchEvent(new Event("datachange"));
 }
 
 const WATER_DEFAULT = 128; // 1 gallon
@@ -167,22 +35,22 @@ function waterGoal() { return (state.settings && state.settings.waterGoal) || WA
 function waterOz(k) { return (state.water.get(k) || []).reduce((a, b) => a + b, 0); }
 
 function renderWater() {
-  const oz = waterOz(state.date), goal = waterGoal();
+  const oz = waterOz(view.date), goal = waterGoal();
   $("waterNum").textContent = `${fmt(oz)} / ${fmt(goal)} oz`;
   $("waterSub").textContent = oz >= goal ? "Goal met" : `${fmt(goal - oz)} oz to go (${Math.round(oz / goal * 100)}%)`;
   if (document.activeElement !== $("waterGoal")) $("waterGoal").value = goal;
   $("waterGoal").disabled = !state.ready;
   $("waterForm").querySelectorAll("button").forEach(b => b.disabled = !state.ready);
-  $("waterUndo").disabled = !state.ready || !(state.water.get(state.date) || []).length;
+  $("waterUndo").disabled = !state.ready || !(state.water.get(view.date) || []).length;
 }
 
 function addWater(oz) {
   if (!(oz > 0)) return;
-  saveWater(state.date, [...(state.water.get(state.date) || []), round(oz)]);
+  saveWater(view.date, [...(state.water.get(view.date) || []), round(oz)]);
 }
 
 function renderTotals() {
-  const entries = state.days.get(state.date) || [];
+  const entries = state.days.get(view.date) || [];
   const t = sum(entries);
   const targets = state.settings && state.settings.targets;
   const cg = targets ? targets.cal : null;
@@ -208,7 +76,7 @@ function renderTotals() {
   // Row of small rings: protein, carbs, fat, then water.
   const small = [
     ...METRICS.filter(m => m.key !== "cal").map(m => ({ name: m.name, val: t[m.key], goal: targets ? targets[m.key] : null, unit: m.unit, color: m.color, overIsBad: true })),
-    { name: "Water", val: waterOz(state.date), goal: waterGoal(), unit: " oz", color: "var(--water)", overIsBad: false },
+    { name: "Water", val: waterOz(view.date), goal: waterGoal(), unit: " oz", color: "var(--water)", overIsBad: false },
   ];
   const r = 26, c = 2 * Math.PI * r;
   const rings = small.map(x => {
@@ -248,53 +116,49 @@ function renderTotals() {
   $("microNote").textContent = t.missing ? `${t.missing} logged item${t.missing === 1 ? " has" : "s have"} no micro data, so these totals may be low.` : "";
 }
 
-// Group items by their category (cat), in meal order. Items without a category go last under "No category".
-function groupByCat(items) {
-  const groups = [...MEALS, ""].map(cat => [cat, items.filter(i => (MEALS.includes(i.cat) ? i.cat : "") === cat)]);
-  return groups.filter(([, list]) => list.length);
-}
-function catHeader(cat) { return `<h3 class="cat-head">${cat || "No category"}</h3>`; }
-// Meal to log into: the picker's choice, or the item's own category when the picker says so.
-function logMeal(pickerId, item) {
-  const v = $(pickerId).value;
-  return v === "cat" ? (MEALS.includes(item.cat) ? item.cat : defaultMeal()) : v;
-}
-
-function renderSaved() {
-  const list = $("savedList");
-  const foods = (state.settings && state.settings.foods) || [];
-  const q = $("search").value.trim().toLowerCase();
-  const shown = foods.filter(f => f.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
-  if (!foods.length) { list.innerHTML = `<div class="empty">No saved foods yet. Foods you add with "Save to my foods" checked show up here.</div>`; return; }
-  if (!shown.length) { list.innerHTML = `<div class="empty">No match.</div>`; return; }
-  list.innerHTML = groupByCat(shown).map(([cat, items]) => catHeader(cat) + items.map(f => `<div class="saved">
-    <div><div>${esc(f.name)}</div><div class="meta">${fmt(f.cal)} cal · P ${fmt(f.p)} · C ${fmt(f.c)} · F ${fmt(f.f)}</div></div>
-    <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-qty="${f.id}">
-    <button class="primary" data-add="${f.id}" ${state.ready ? "" : "disabled"}>Add</button>
-    <button data-editfood="${f.id}" ${state.ready ? "" : "disabled"}>Edit</button>
-    <button class="ghost" data-delfood="${f.id}" title="Remove from my foods" ${state.ready ? "" : "disabled"}>&times;</button>
-  </div>`).join("")).join("");
-}
-
 function renderLog() {
-  const entries = state.days.get(state.date) || [];
-  if (!entries.length) { $("log").innerHTML = `<div class="empty">Nothing logged for this day.</div>`; return; }
+  const before = shiftKey(view.date, -1), from = view.date === dateKey(new Date()) ? "yesterday" : shortDate(before);
   $("log").innerHTML = MEALS.map(meal => {
-    const items = entries.filter(e => e.meal === meal);
-    if (!items.length) return "";
-    const t = sum(items);
+    const items = entriesOn(view.date).filter(e => e.meal === meal), copies = entriesOn(before).filter(e => e.meal === meal).length;
     return `<div class="meal">
-      <h3><span>${meal}</span><span>${fmt(t.cal)} cal</span></h3>
+      <h3><span>${meal}</span><span>${fmt(sum(items).cal)} cal</span></h3>
       ${items.map(e => `<div class="entry">
-        <div><div class="title">${esc(e.name)}${e.qty !== 1 ? ` <span class="meta">× ${fmt(e.qty)}</span>` : ""}</div>
+        <div><div class="title">${esc(e.name)}${amountText(e)}</div>
         <div class="meta">${fmt(e.cal * e.qty)} cal · P ${fmt(e.p * e.qty)} · C ${fmt(e.c * e.qty)} · F ${fmt(e.f * e.qty)}</div></div>
-        <button class="ghost" data-delentry="${e.id}" title="Delete" ${state.ready ? "" : "disabled"}>&times;</button>
+        <button class="ghost" data-delentry="${e.id}" aria-label="Delete ${esc(e.name)}" ${state.ready ? "" : "disabled"}>&times;</button>
       </div>`).join("")}
+      ${copies && state.ready ? `<button class="copy" data-copymeal="${meal}">Copy from ${from}</button>` : items.length ? "" : `<div class="empty">Nothing logged.</div>`}
     </div>`;
+  }).join("");
+}
+function amountText(e) {
+  const text = e.servingG ? `${fmt(e.qty * e.servingG)} g` : e.qty !== 1 ? `× ${fmt(e.qty)}` : "";
+  return text && ` <span class="meta">${text}</span>`;
+}
+const count = n => `${n} food${n === 1 ? "" : "s"}`;
+function copyMeal(meal) {
+  const items = entriesOn(shiftKey(view.date, -1)).filter(e => e.meal === meal);
+  addEntries(view.date, items, `Copied ${count(items.length)} to ${meal}`);
+}
+function copyDay(from) {
+  const items = entriesOn(from);
+  addEntries(dateKey(new Date()), items, `Copied ${count(items.length)} from ${shortDate(from)} to today`);
+}
+
+function renderWeek() {
+  const monday = weekStart(dateKey(new Date())), { days, average } = weekAverage(state.days, monday), targets = state.settings?.targets;
+  $("weekNote").textContent = days ? `${days} day${days === 1 ? "" : "s"} with food logged since ${shortDate(monday)}.` : "No food logged yet this week.";
+  $("weekAvg").innerHTML = METRICS.map(m => {
+    const goal = targets?.[m.key], now = average[m.key], diff = goal == null ? 0 : now - goal;
+    return `<div class="metric"><div class="name">${m.name}</div>
+      <div class="num">${days ? fmt(now) + m.unit : "-"}${goal == null ? "" : ` <small>/ ${fmt(goal)}${m.unit}</small>`}</div>
+      <div class="bar"><i style="width:${goal ? Math.min(100, now / goal * 100) : 0}%; background:${m.color}"></i></div>
+      <div class="left">${!days || goal == null ? "" : round(diff) === 0 ? "On target" : `${fmt(Math.abs(diff))}${m.unit} ${diff > 0 ? "over" : "under"}`}</div></div>`;
   }).join("");
 }
 
 function renderHistory() {
+  renderWeek();
   const today = dateKey(new Date());
   const goal = state.settings && state.settings.targets ? state.settings.targets.cal : null;
   const rows = [];
@@ -306,7 +170,7 @@ function renderHistory() {
     rows.push({ k, t });
   }
   $("history").innerHTML = `<table>
-    <thead><tr><th>Day</th><th>Calories</th><th></th><th>P</th><th>C</th><th>F</th><th>Water</th></tr></thead>
+    <thead><tr><th>Day</th><th>Calories</th><th></th><th>P</th><th>C</th><th>F</th><th>Water</th><th></th></tr></thead>
     <tbody>${rows.map(({ k, t }) => {
       const over = goal && t.cal > goal;
       const label = k === today ? "Today" : parseKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -315,6 +179,7 @@ function renderHistory() {
         <td class="histbar"><div class="bar"><i style="width:${(t.cal / maxCal) * 100}%; background:${over ? "var(--down)" : "var(--muted)"}"></i></div></td>
         <td>${t.cal ? fmt(t.p) : "-"}</td><td>${t.cal ? fmt(t.c) : "-"}</td><td>${t.cal ? fmt(t.f) : "-"}</td>
         <td>${waterOz(k) ? fmt(waterOz(k)) + " oz" : "-"}</td>
+        <td>${k !== today && state.ready && entriesOn(k).length ? `<button class="copy" data-copyday="${k}" aria-label="Copy ${label} to today">Copy<span class="wide"> day</span></button>` : ""}</td>
       </tr>`;
     }).join("")}</tbody></table>`;
 }
@@ -421,29 +286,11 @@ function openTargets() {
 function closeTargets() { $("targetsDialog").classList.remove("open"); }
 
 // ---------- events ----------
-MEALS.forEach(m => {
-  $("savedMeal").insertAdjacentHTML("beforeend", `<option>${m}</option>`);
-  $("addForm").elements.meal.insertAdjacentHTML("beforeend", `<option>${m}</option>`);
-});
-function defaultMeal() {
-  const h = new Date().getHours();
-  return h < 11 ? "Breakfast" : h < 15 ? "Lunch" : h < 21 ? "Dinner" : "Snack";
-}
-$("addForm").elements.meal.value = defaultMeal();
-$("savedMeal").insertAdjacentHTML("afterbegin", `<option value="cat">Its category</option>`);
-$("savedMeal").value = "cat";
-
-$("prev").onclick = () => { state.date = shiftKey(state.date, -1); render(); };
-$("next").onclick = () => { state.date = shiftKey(state.date, 1); render(); };
-$("today").onclick = () => { state.date = dateKey(new Date()); render(); };
+$("prev").onclick = () => { view.date = shiftKey(view.date, -1); render(); };
+$("next").onclick = () => { view.date = shiftKey(view.date, 1); render(); };
+$("today").onclick = () => { view.date = dateKey(new Date()); render(); };
 $("editTargets").onclick = openTargets;
 $("cancelTargets").onclick = closeTargets;
-$("search").oninput = renderSaved;
-
-document.querySelectorAll("#cal [data-tab]").forEach(b => b.onclick = () => {
-  document.querySelectorAll("#cal [data-tab]").forEach(x => x.classList.toggle("on", x === b));
-  for (const t of ["new", "saved", "meals", "osu"]) $("tab-" + t).hidden = b.dataset.tab !== t;
-});
 
 $("targetsForm").addEventListener("input", e => {
   const k = e.target.name;
@@ -468,327 +315,24 @@ $("targetsForm").onsubmit = e => {
   closeTargets();
 };
 
-$("addForm").onsubmit = e => {
-  e.preventDefault();
-  const f = e.target.elements;
-  const item = { name: f.name.value.trim(), cal: +f.cal.value, p: +f.p.value, c: +f.c.value, f: +f.f.value };
-  for (const m of MICROS) item[m.key] = f[m.key].value === "" ? null : +f[m.key].value;
-  if (!item.name) return;
-  addEntry(item, +f.qty.value, f.meal.value);
-  if (f.save.checked) {
-    const foods = state.settings.foods.filter(x => x.name.toLowerCase() !== item.name.toLowerCase()).map(x => ({ ...x }));
-    foods.push({ id: uid(), ...item, cat: f.meal.value });
-    saveSettings({ foods });
-  }
-  const meal = f.meal.value, save = f.save.checked;
-  e.target.reset();
-  f.meal.value = meal; f.save.checked = save; f.qty.value = 1;
-  f.name.focus();
-};
-
-$("savedList").onclick = e => {
-  const add = e.target.closest("[data-add]");
-  const del = e.target.closest("[data-delfood]");
-  const edit = e.target.closest("[data-editfood]");
-  if (edit) {
-    const id = edit.dataset.editfood;
-    openFoodEditor(state.settings.foods.find(f => f.id === id), "Edit saved food", updated =>
-      saveSettings({ foods: state.settings.foods.map(f => f.id === id ? { ...f, ...updated } : { ...f }) }), true);
-  } else if (add) {
-    const food = state.settings.foods.find(f => f.id === add.dataset.add);
-    const qty = +document.querySelector(`[data-qty="${add.dataset.add}"]`).value || 1;
-    addEntry(food, qty, logMeal("savedMeal", food));
-  } else if (del) removeFood(del.dataset.delfood);
-};
-
 $("log").onclick = e => {
   const del = e.target.closest("[data-delentry]");
-  if (del) removeEntry(del.dataset.delentry);
+  const copy = e.target.closest("[data-copymeal]");
+  if (del) removeEntry(view.date, del.dataset.delentry);
+  if (copy) copyMeal(copy.dataset.copymeal);
 };
 
 $("history").onclick = e => {
+  const copy = e.target.closest("[data-copyday]");
+  if (copy) { copyDay(copy.dataset.copyday); return; }
   const row = e.target.closest("[data-day]");
-  if (row) { state.date = row.dataset.day; render(); location.hash = "food/today"; }
-};
-
-// ---------- OSU dining ----------
-// Data file: { pulled, weekStart, foods: [[name, cal, p, c, f, serving, estimated]], locations: [{name, slug, menus: [{name, stations, items: [[foodIdx, stationIdx, dayMask]]}]}] }
-const osu = { data: null };
-
-function osuItem(fi) {
-  const [name, cal, p, c, f, sv, est, fib, sug, na, sat, k, chol] = osu.data.foods[fi];
-  return { name, cal, p, c, f, sv, est, fib, sug, na, sat, k, chol };
-}
-
-function osuDayIndex() {
-  const diff = Math.round((parseKey(dateKey(new Date())) - parseKey(osu.data.weekStart)) / 86400000);
-  return diff >= 0 && diff < 7 ? diff : null;
-}
-
-function osuMenu() {
-  const loc = osu.data.locations[+$("osuLoc").value];
-  return loc.menus[+$("osuMenu").value];
-}
-
-function renderOsu() {
-  if (!osu.data || $("osuLoc").value === "") { $("osuBody").hidden = true; return; }
-  $("osuBody").hidden = false;
-  const menu = osuMenu();
-  const day = osuDayIndex();
-  const allWeek = $("osuAllWeek").checked || day === null;
-  const q = $("osuSearch").value.trim().toLowerCase();
-  const byStation = new Map();
-  for (const [fi, si, mask] of menu.items) {
-    if (!allWeek && !(mask & (1 << day))) continue;
-    const food = osu.data.foods[fi];
-    if (q && !food[0].toLowerCase().includes(q)) continue;
-    const st = menu.stations[si] || "Other";
-    if (!byStation.has(st)) byStation.set(st, []);
-    byStation.get(st).push(fi);
-  }
-  if (!byStation.size) {
-    $("osuList").innerHTML = `<div class="empty">${q ? "No match." : "Nothing on this menu today. Try \"Show all week\"."}</div>`;
-    return;
-  }
-  $("osuList").innerHTML = [...byStation].map(([st, fis]) => `<h3>${esc(st)}</h3>` + fis.map(fi => {
-    const [name, cal, p, c, f, sv, est] = osu.data.foods[fi];
-    return `<div class="saved">
-      <div><div>${esc(name)}${est ? `<span class="est" title="Not listed on Nutrislice; estimated for a typical build">est.</span>` : ""}</div>
-      <div class="meta">${fmt(cal)} cal · P ${fmt(p)} · C ${fmt(c)} · F ${fmt(f)}${sv ? ` · ${esc(sv)}` : ""}</div></div>
-      <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-osuqty="${fi}">
-      <button class="primary" data-osuadd="${fi}" ${state.ready ? "" : "disabled"}>Add</button>
-    </div>`;
-  }).join("")).join("");
-}
-
-function initOsu(data) {
-  osu.data = data;
-  fillBuilderSources();
-  $("osuLoc").insertAdjacentHTML("beforeend", data.locations
-    .map((l, i) => [l.name, i]).sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([n, i]) => `<option value="${i}">${esc(n)}</option>`).join(""));
-  const pulled = parseKey(data.pulled).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  const day = osuDayIndex();
-  $("osuNote").textContent = `Numbers from OSU's Nutrislice menus, pulled ${pulled}. Items marked "est." had no numbers listed and are estimated for a typical build.` +
-    (day === null ? " This snapshot is from a past week, so menus may have changed." : "");
-}
-
-MEALS.forEach(m => $("osuMeal").insertAdjacentHTML("beforeend", `<option>${m}</option>`));
-$("osuMeal").value = defaultMeal();
-
-$("osuLoc").onchange = () => {
-  const loc = osu.data.locations[+$("osuLoc").value];
-  $("osuMenu").innerHTML = loc ? loc.menus.map((m, i) => `<option value="${i}">${esc(m.name)}</option>`).join("") : "";
-  $("osuMenuWrap").hidden = !loc || loc.menus.length < 2;
-  if (loc) {
-    const meal = $("osuMeal").value.toLowerCase();
-    const match = loc.menus.findIndex(m => m.name.toLowerCase().includes(meal));
-    if (match >= 0) $("osuMenu").value = match;
-  }
-  $("osuSearch").value = "";
-  renderOsu();
-};
-$("osuMenu").onchange = renderOsu;
-$("osuSearch").oninput = renderOsu;
-$("osuAllWeek").onchange = renderOsu;
-$("osuList").onclick = e => {
-  const add = e.target.closest("[data-osuadd]");
-  if (!add) return;
-  const fi = +add.dataset.osuadd;
-  const item = osuItem(fi);
-  const qty = +document.querySelector(`[data-osuqty="${fi}"]`).value || 1;
-  addEntry(item, qty, $("osuMeal").value);
-};
-
-fetch("osu-menus.json")
-  .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-  .then(initOsu)
-  .catch(e => { $("osuNote").textContent = "Could not load OSU menus: " + e.message; $("osuLoc").disabled = true; });
-
-// ---------- My meals ----------
-// A meal stores copies of its items' numbers: { id, name, items: [{ name, cal, p, c, f, qty }] }
-let builder = null; // { id: string|null, items: [] } while the builder is open
-
-function mealTotal(items) { return sum(items); }
-
-function renderMeals() {
-  const meals = (state.settings && state.settings.meals) || [];
-  const list = $("mealsList");
-  if (!meals.length) { list.innerHTML = `<div class="empty">No meals yet. Tap "New meal" to combine foods into one.</div>`; return; }
-  const sorted = [...meals].sort((a, b) => a.name.localeCompare(b.name));
-  list.innerHTML = groupByCat(sorted).map(([cat, group]) => catHeader(cat) + group.map(m => {
-    const t = mealTotal(m.items);
-    return `<div class="saved">
-      <div><div>${esc(m.name)} <span class="meta">· ${m.items.length} item${m.items.length === 1 ? "" : "s"}</span></div>
-      <div class="meta">${fmt(t.cal)} cal · P ${fmt(t.p)} · C ${fmt(t.c)} · F ${fmt(t.f)}</div></div>
-      <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-mealqty="${m.id}">
-      <button class="primary" data-logmeal="${m.id}" ${state.ready ? "" : "disabled"}>Add</button>
-      <button data-editmeal="${m.id}" ${state.ready ? "" : "disabled"}>Edit</button>
-      <button class="ghost" data-delmeal="${m.id}" title="Delete meal" ${state.ready ? "" : "disabled"}>&times;</button>
-    </div>`;
-  }).join("")).join("");
-}
-
-function openBuilder(meal) {
-  builder = { id: meal ? meal.id : null, items: meal ? meal.items.map(i => ({ ...i })) : [] };
-  $("bName").value = meal ? meal.name : "";
-  $("bCat").value = meal && MEALS.includes(meal.cat) ? meal.cat : defaultMeal();
-  $("bSearch").value = "";
-  $("mealsView").hidden = true;
-  $("builder").hidden = false;
-  renderBuilderItems();
-  renderBuilderResults();
-  $("bName").focus();
-}
-
-function closeBuilder() {
-  builder = null;
-  $("builder").hidden = true;
-  $("mealsView").hidden = false;
-}
-
-function renderBuilderItems() {
-  const box = $("bItems");
-  box.innerHTML = builder.items.length ? builder.items.map((i, idx) => `<div class="bi">
-    <div><div>${esc(i.name)}</div><div class="meta">${fmt(i.cal * i.qty)} cal · P ${fmt(i.p * i.qty)} · C ${fmt(i.c * i.qty)} · F ${fmt(i.f * i.qty)}</div></div>
-    <input type="number" min="0.1" step="any" value="${i.qty}" aria-label="Servings" data-bqty="${idx}">
-    <button type="button" data-bedit="${idx}">Edit</button>
-    <button class="ghost" data-bremove="${idx}" title="Remove">&times;</button>
-  </div>`).join("") : `<div class="empty" style="padding:6px 0">No items yet. Add some below.</div>`;
-  const t = mealTotal(builder.items);
-  $("bTotal").textContent = `${fmt(t.cal)} cal · P ${fmt(t.p)} · C ${fmt(t.c)} · F ${fmt(t.f)}`;
-}
-
-function fillBuilderSources() {
-  const opts = [`<option value="mine">My foods</option>`];
-  if (osu.data) {
-    opts.push(`<optgroup label="OSU dining">` + osu.data.locations
-      .map((l, i) => [l.name, i]).sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([n, i]) => `<option value="${i}">${esc(n)}</option>`).join("") + `</optgroup>`);
-  }
-  const cur = $("bSource").value || "mine";
-  $("bSource").innerHTML = opts.join("");
-  $("bSource").value = cur;
-}
-
-// Candidate items for the current source: [{ name, cal, p, c, f, note, est }]
-function builderCandidates() {
-  const src = $("bSource").value;
-  if (src === "mine") {
-    return ((state.settings && state.settings.foods) || []).map(f => ({ name: f.name, ...nutrients(f), note: "", est: 0 }));
-  }
-  const menu = osu.data.locations[+src].menus[+$("bMenu").value];
-  const seen = new Set();
-  const out = [];
-  for (const [fi, si] of menu.items) {
-    if (seen.has(fi)) continue;
-    seen.add(fi);
-    const it = osuItem(fi);
-    out.push({ name: it.name, ...nutrients(it), note: [menu.stations[si], it.sv].filter(Boolean).join(" · "), est: it.est });
-  }
-  return out;
-}
-
-let builderShown = [];
-function renderBuilderResults() {
-  const q = $("bSearch").value.trim().toLowerCase();
-  builderShown = builderCandidates().filter(x => x.name.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
-  $("bResults").innerHTML = builderShown.length ? builderShown.map((x, idx) => `<div class="saved">
-    <div><div>${esc(x.name)}${x.est ? `<span class="est">est.</span>` : ""}</div>
-    <div class="meta">${fmt(x.cal)} cal · P ${fmt(x.p)} · C ${fmt(x.c)} · F ${fmt(x.f)}${x.note ? ` · ${esc(x.note)}` : ""}</div></div>
-    <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-bresqty="${idx}">
-    <button data-badd="${idx}">+ Add</button>
-  </div>`).join("") : `<div class="empty">${q ? "No match." : "Nothing here yet."}</div>`;
-}
-
-MEALS.forEach(m => $("mealsMeal").insertAdjacentHTML("beforeend", `<option>${m}</option>`));
-MEALS.forEach(m => $("bCat").insertAdjacentHTML("beforeend", `<option>${m}</option>`));
-$("mealsMeal").insertAdjacentHTML("afterbegin", `<option value="cat">Its category</option>`);
-$("mealsMeal").value = "cat";
-$("bSource").innerHTML = `<option value="mine">My foods</option>`;
-
-$("newMeal").onclick = () => openBuilder(null);
-$("bCancel").onclick = closeBuilder;
-
-$("bSource").onchange = () => {
-  const src = $("bSource").value;
-  const loc = src === "mine" ? null : osu.data.locations[+src];
-  $("bMenu").innerHTML = loc ? loc.menus.map((m, i) => `<option value="${i}">${esc(m.name)}</option>`).join("") : "";
-  $("bMenu").hidden = !loc || loc.menus.length < 2;
-  renderBuilderResults();
-};
-$("bMenu").onchange = renderBuilderResults;
-$("bSearch").oninput = renderBuilderResults;
-
-$("bResults").onclick = e => {
-  const b = e.target.closest("[data-badd]");
-  if (!b) return;
-  const x = builderShown[+b.dataset.badd];
-  const qty = +document.querySelector(`[data-bresqty="${b.dataset.badd}"]`).value || 1;
-  builder.items.push({ name: x.name, ...nutrients(x), qty });
-  renderBuilderItems();
-};
-
-$("bItems").onclick = e => {
-  const ed = e.target.closest("[data-bedit]");
-  if (ed) {
-    const idx = +ed.dataset.bedit;
-    openFoodEditor(builder.items[idx], "Edit meal item", updated => {
-      builder.items[idx] = { ...builder.items[idx], ...updated };
-      renderBuilderItems();
-    });
-    return;
-  }
-  const r = e.target.closest("[data-bremove]");
-  if (!r) return;
-  builder.items.splice(+r.dataset.bremove, 1);
-  renderBuilderItems();
-};
-$("bItems").onchange = e => {
-  const idx = e.target.dataset.bqty;
-  if (idx == null) return;
-  const v = +e.target.value;
-  if (v > 0) builder.items[+idx].qty = v;
-  renderBuilderItems();
-};
-
-$("bSave").onclick = () => {
-  const name = $("bName").value.trim();
-  if (!name) { $("bName").focus(); $("bName").placeholder = "Give the meal a name"; return; }
-  if (!builder.items.length) { $("bSearch").focus(); return; }
-  const meal = { id: builder.id || uid(), name, cat: $("bCat").value, items: builder.items.map(i => ({ ...i })) };
-  const meals = state.settings.meals.filter(m => m.id !== meal.id).map(m => ({ ...m, items: m.items.map(i => ({ ...i })) }));
-  meals.push(meal);
-  saveSettings({ meals });
-  closeBuilder();
-};
-
-$("mealsList").onclick = e => {
-  const log = e.target.closest("[data-logmeal]");
-  const edit = e.target.closest("[data-editmeal]");
-  const del = e.target.closest("[data-delmeal]");
-  const find = id => state.settings.meals.find(m => m.id === id);
-  if (log) {
-    const m = find(log.dataset.logmeal);
-    const t = mealTotal(m.items);
-    const qty = +document.querySelector(`[data-mealqty="${m.id}"]`).value || 1;
-    const item = { name: m.name };
-    for (const n of NUTRIENTS) item[n.key] = round(t[n.key]);
-    addEntry(item, qty, logMeal("mealsMeal", m));
-  } else if (edit) {
-    openBuilder(find(edit.dataset.editmeal));
-  } else if (del) {
-    removeMeal(del.dataset.delmeal);
-  }
+  if (row) { view.date = row.dataset.day; render(); location.hash = "food/today"; }
 };
 
 // ---------- Weight page ----------
 // Stored as one doc: data/users/<id>/weights = { entries: { "YYYY-MM-DD": lb } }
-const weight = { entries: {}, range: 90 };
+const weight = { range: 90 };
 const DAY = 86400000;
-
-function weightsRef() { return F.doc(col, "weights"); }
 
 function goalRate() {
   const pr = state.settings && state.settings.profile;
@@ -796,8 +340,8 @@ function goalRate() {
 }
 
 function saveWeight(date, lb) {
-  const entries = { ...weight.entries, [date]: lb };
-  writeWeights(entries);
+  const entries = { ...state.weights, [date]: lb };
+  saveWeights(entries);
   const latest = Object.keys(entries).sort().pop();
   const s = state.settings;
   if (date === latest && s && s.profile) {
@@ -806,19 +350,13 @@ function saveWeight(date, lb) {
   }
 }
 
-function writeWeights(entries) {
-  weight.entries = entries;
-  render();
-  writeDoc(weightsRef(), { entries });
-}
-
 function deleteWeight(date) {
-  const lb = weight.entries[date];
-  const entries = { ...weight.entries };
+  const lb = state.weights[date];
+  const entries = { ...state.weights };
   delete entries[date];
-  writeWeights(entries);
-  offerUndo(`the ${parseKey(date).toLocaleDateString(undefined, { month: "short", day: "numeric" })} weigh-in`,
-    () => writeWeights({ ...weight.entries, [date]: lb }));
+  saveWeights(entries);
+  showToast(`Deleted the ${shortDate(date)} weigh-in`,
+    () => saveWeights({ ...state.weights, [date]: lb }));
 }
 
 function signed(n, unit) { return (n > 0 ? "+" : n < 0 ? "−" : "") + fmt(Math.abs(n)) + unit; }
@@ -916,7 +454,7 @@ function chartLeave() {
 
 function renderWeight() {
   if ($("page-weight").hidden) return;
-  const pts = weightSeries(weight.entries);
+  const pts = weightSeries(state.weights);
   renderWeightStats(pts);
   renderChart(pts);
   renderWeightTable(pts);
@@ -935,17 +473,14 @@ export function showTab(name) {
 export function homeData() {
   if (!state.ready) return null;
   const today = dateKey(new Date());
-  const pts = weightSeries(weight.entries);
+  const pts = weightSeries(state.weights);
   return {
     eaten: sum(state.days.get(today) || []), targets: state.settings.targets,
     water: waterOz(today), waterGoal: waterGoal(),
     weight: pts.length ? pts[pts.length - 1] : null,
   };
 }
-$("fab").onclick = () => {
-  if ($("addCard").classList.contains("collapsed")) $("addCard").querySelector("h2").click();
-  $("addCard").scrollIntoView({ behavior: "smooth", block: "start" });
-};
+$("fab").onclick = () => openAddFood(view.date);
 
 $("rangeTabs").onclick = e => {
   const b = e.target.closest("[data-range]");
@@ -980,7 +515,7 @@ $("waterForm").onsubmit = e => {
   addWater(+e.target.elements.oz.value);
   e.target.elements.oz.value = "";
 };
-$("waterUndo").onclick = () => saveWater(state.date, (state.water.get(state.date) || []).slice(0, -1));
+$("waterUndo").onclick = () => saveWater(view.date, (state.water.get(view.date) || []).slice(0, -1));
 $("waterGoal").onchange = e => {
   const v = +e.target.value;
   if (v > 0) saveSettings({ waterGoal: v });
@@ -1012,12 +547,11 @@ document.querySelectorAll("#cal section.card").forEach(sec => {
     sec.classList.toggle("collapsed", collapsed);
     h2.setAttribute("aria-expanded", String(!collapsed));
   };
-  const startsClosed = sec.id === "addCard";
-  set(startsClosed || !!(ui.collapsed && ui.collapsed[key]));
+  set(!!(ui.collapsed && ui.collapsed[key]));
   const toggle = () => {
     const collapsed = !sec.classList.contains("collapsed");
     set(collapsed);
-    if (!startsClosed) { ui.collapsed = { ...(ui.collapsed || {}), [key]: collapsed }; saveUi(ui); }
+    ui.collapsed = { ...(ui.collapsed || {}), [key]: collapsed }; saveUi(ui);
     if (!collapsed) renderWeight();
   };
   h2.onclick = toggle;
@@ -1027,101 +561,12 @@ document.querySelectorAll("#cal section.card").forEach(sec => {
 $("microsDrop").open = ui.microsOpen === true;
 $("microsDrop").addEventListener("toggle", () => { ui.microsOpen = $("microsDrop").open; saveUi(ui); });
 
-// ---------- food editor ----------
-// Shared dialog for editing a saved food or a meal item. onSave gets { name, ...nutrients }.
-let foodEditorSave = null;
-// withCat: show the Category picker (saved foods have one; meal items don't).
-function openFoodEditor(item, title, onSave, withCat) {
-  const f = $("foodForm").elements;
-  $("foodCatWrap").hidden = !withCat;
-  f.cat.value = MEALS.includes(item.cat) ? item.cat : defaultMeal();
-  $("foodDialogTitle").textContent = title;
-  f.name.value = item.name;
-  for (const n of NUTRIENTS) f[n.key].value = item[n.key] ?? "";
-  foodEditorSave = onSave;
-  $("foodDialog").classList.add("open");
-  f.name.focus();
-}
-function closeFoodEditor() { foodEditorSave = null; $("foodDialog").classList.remove("open"); }
-$("foodCancel").onclick = closeFoodEditor;
-MEALS.forEach(m => $("foodForm").elements.cat.insertAdjacentHTML("beforeend", `<option>${m}</option>`));
-$("foodForm").onsubmit = e => {
-  e.preventDefault();
-  const f = e.target.elements;
-  const updated = { name: f.name.value.trim() };
-  if (!$("foodCatWrap").hidden) updated.cat = f.cat.value;
-  for (const n of METRICS) updated[n.key] = +f[n.key].value;
-  for (const n of MICROS) updated[n.key] = f[n.key].value === "" ? null : +f[n.key].value;
-  const save = foodEditorSave;
-  closeFoodEditor();
-  save(updated);
-};
-
 // ---------- startup ----------
+onFood(render);
 render();
 
-// ---------- import from the Claude version ----------
-$("importGoal").onclick = () => { $("importCard").hidden = true; openTargets(); };
+$("importGoal").onclick = openTargets;
 $("importFile").onchange = async e => {
-  try {
-    const o = JSON.parse(await e.target.files[0].text());
-    if (o.kind !== "calorie-backup") throw new Error("That file is not a calorie tracker backup.");
-    const b = F.writeBatch(fs);
-    b.set(settingsRef(), o.settings);
-    b.set(weightsRef(), o.weights);
-    for (const [id, d] of Object.entries(o.days)) b.set(F.doc(col, id), d);
-    await b.commit();
-    $("importCard").hidden = true;
-    clearStatus("import");
-  } catch (err) { setStatus("import", "Import failed: " + err.message); }
+  try { await importBackup(e.target.files[0]); clearStatus("import"); }
+  catch (err) { setStatus("import", "Import failed: " + err.message); }
 };
-$("toastClose").onclick = hideToast;
-
-(async function start() {
-  col = await userCol("cal");
-
-  const waiting = new Set(["settings", "weights", "days"]);
-  setStatus("cal-load", "Loading your food log…", "info");
-  const timer = setTimeout(() => setStatus("cal-load", "Your food log can't be reached yet. Check your connection."), 10000);
-  // Ready only when all three have come from the server, because every save replaces a whole document.
-  function loaded(part, snap) {
-    if (snap.metadata.fromCache || !waiting.delete(part) || waiting.size) return;
-    clearTimeout(timer);
-    clearStatus("cal-load");
-    state.ready = true;
-    $("importCard").hidden = !!state.settings.targets;
-  }
-  function onError(e) {
-    clearTimeout(timer);
-    setStatus("cal-load", "Could not load your food log: " + e.message);
-  }
-
-  F.onSnapshot(settingsRef(), snap => {
-    // Keep every stored field, so saving the document never drops one this code doesn't know.
-    state.settings = { targets: null, profile: null, macroOverrides: {}, foods: [], meals: [], waterGoal: null, ...snap.data() };
-    if (state.settings.targets) $("importCard").hidden = true;
-    loaded("settings", snap);
-    render();
-  }, onError);
-
-  F.onSnapshot(weightsRef(), snap => {
-    const d = snap.exists() ? snap.data() : null;
-    weight.entries = d && d.entries ? { ...d.entries } : {};
-    loaded("weights", snap);
-    render();
-  }, onError);
-
-  F.onSnapshot(F.query(col, F.orderBy("date", "desc"), F.limit(400)), snap => {
-    const days = new Map(), water = new Map();
-    for (const doc of snap.docs) {
-      const d = doc.data();
-      if (!d || !d.date) continue;
-      days.set(d.date, (d.entries || []).map(e => ({ ...e })));
-      water.set(d.date, [...(d.water || [])]);
-    }
-    state.days = days;
-    state.water = water;
-    loaded("days", snap);
-    render();
-  }, onError);
-})();

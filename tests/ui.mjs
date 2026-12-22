@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
   res.end(body);
 }).listen(0);
 const base = `http://localhost:${server.address().port}/`;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const PAGES = ['home', 'train/log', 'train/plan', 'food/today', 'food/history', 'progress/charts', 'progress/exercise/leg-press', 'progress/exercise/sa-lat-raise', 'progress/muscles', 'progress/muscles/Quads', 'progress/weight', 'progress/calendar', 'progress/sessions'];
 
 async function open(width) {
@@ -27,6 +27,20 @@ async function open(width) {
   page.on('pageerror', e => page.problems.push(e.message));
   await page.route(/\/firebase\.js/, async r => r.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('tests/fake-firebase.js', ROOT)) }));
   await page.route(/gstatic|googleapis/, r => r.fulfill({ contentType: 'text/css', body: '' }));
+  // The scanner library: it reads whatever window.fakeScan says. The camera is Chromium's fake one.
+  await page.route(/cdn\.jsdelivr\.net/, r => r.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: `export const setZXingModuleOverrides = () => {};
+    export class BarcodeDetector { async detect() { return window.fakeScan ? [window.fakeScan] : []; } }` }));
+  page.lookups = [];
+  await page.route(/openfoodfacts\.org/, r => {
+    const code = r.request().url().match(/product\/(\d+)/)[1], product = page.products?.[code];
+    page.lookups.push(code);
+    return r.fulfill({ status: product ? 200 : 404, headers: { 'access-control-allow-origin': '*' }, json: product ? { status: 1, product } : { status: 0 } });
+  });
+  await page.addInitScript(() => {
+    const media = navigator.mediaDevices, original = media.getUserMedia.bind(media);
+    window.tracks = [];
+    media.getUserMedia = async c => { const s = await original(c); window.tracks.push(...s.getTracks()); return s; };
+  });
   await page.goto(base);
   await page.waitForSelector('#startWorkout');
   await page.waitForSelector('#home .macros');
@@ -52,12 +66,22 @@ for (const width of [360, 390, 1280]) check(`every page fits at ${width}px`, asy
   const page = await open(width);
   for (const hash of PAGES) {
     await go(page, hash);
-    if (hash === 'food/today') for (const tab of ['new', 'saved', 'meals', 'osu']) {
-      if (tab === 'new') await page.click('#fab');
-      await page.click(`#cal [data-tab=${tab}]`);
-      assert.equal(await sideways(page) <= 0, true, `${tab} scrolls sideways`);
-      assert.deepEqual(await small(page), [], `small controls on ${tab}`);
-      await shot(page, `${width}-add-${tab}`);
+    if (hash === 'food/today') {
+      await page.click('#fab');
+      const fits = async name => {
+        assert.equal(await sideways(page) <= 0, true, `${name} scrolls sideways`);
+        assert.deepEqual(await small(page), [], `small controls on ${name}`);
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sheet-view:not([hidden])')].filter(v => v.scrollWidth > v.clientWidth + 1).length), 0, `${name} is cut off`);
+        if (shots) await page.screenshot({ path: `${shots}/${width}-add-${name}.png` });
+      };
+      for (const tab of ['recent', 'foods', 'meals', 'osu']) { await page.click(`#addTabs [data-tab=${tab}]`); await fits(tab); }
+      await page.selectOption('#osuLoc', { index: 3 }); await page.check('#osuAllWeek'); await fits('osu-menu');
+      await page.click('#addTabs [data-tab=foods]');
+      await page.click('.foodrow'); await fits('amount');
+      await page.click('#amountForm [data-back]');
+      await page.click('#newFood'); await fits('new-food'); await page.click('#foodCancel');
+      await page.click('#addTabs [data-tab=meals]'); await page.click('.foodrow'); await page.click('#amountEdit'); await fits('builder');
+      await page.click('#addClose');
     }
     assert.equal(await sideways(page) <= 0, true, `${hash} scrolls sideways`);
     assert.deepEqual(await small(page), [], `small controls on ${hash}`);
@@ -388,11 +412,12 @@ check('settings save, keep unknown fields, export without the key', async () => 
 check('food: add, undo, weigh-in, history link', async () => {
   const page = await open(390);
   await go(page, 'food/today');
-  await page.click('#fab'); await page.click('[data-tab=saved]');
-  await page.click('[data-add=greekyogurt]');
+  await page.click('#fab'); await page.click('[data-tab=foods]');
+  await page.click('.foodrow:has-text("Greek yogurt")'); await page.click('#amountForm .primary');
   assert.match(await page.textContent('#toastText'), /Added/);
   await page.waitForTimeout(400);
   await shot(page, '390-toast');
+  await page.click('#addClose');
   await page.click('#toastUndo');
   await go(page, 'progress/weight');
   const count = async () => Object.keys((await db(page))['cal/weights'].entries).length, n = await count();
@@ -408,13 +433,157 @@ check('food: add, undo, weigh-in, history link', async () => {
   assert.deepEqual(page.problems, []);
 });
 
+const today = dateKey(new Date()), pick = (page, name) => page.click(`.foodrow:has-text("${name}")`);
+const logged = async (page, date = today) => (await db(page))[`cal/day-${date}`]?.entries ?? [];
+const totals = page => page.locator('#amountTotals b').allTextContents();
+const saves = page => page.waitForTimeout(100);
+
+check('add food: recent, search, amount, grams, new food, edit, delete', async () => {
+  const page = await open(390), before = (await logged(page)).length;
+  await go(page, 'food/today');
+  await page.click('#fab');
+  assert.equal(await page.locator('.foodrow').count(), 2); // Recent has each food once
+  await page.click('[data-tab=foods]');
+  await page.fill('#foodSearch', 'burr');
+  assert.equal(await page.locator('.foodrow').count(), 1);
+  await pick(page, 'burrito');
+  await page.fill('#amountForm [name=qty]', '1.5');
+  assert.deepEqual(await totals(page), ['1170', '78g', '135g', '33g']);
+  await page.selectOption('#amountForm [name=meal]', 'Snack');
+  await page.click('#amountForm .primary'); await saves(page);
+  let last = (await logged(page)).at(-1);
+  assert.deepEqual([last.name, last.qty, last.meal, last.na, last.k, 'servingG' in last], ['Chicken burrito bowl with extra rice', 1.5, 'Snack', 1200, null, false]);
+  // A new food with a serving weight can be logged in grams. The meal picked before is kept.
+  await page.fill('#foodSearch', 'Rice, cooked'); await page.click('#newFood');
+  for (const [k, v] of Object.entries({ servingG: 200, cal: 260, p: 5, c: 57, f: 0.5, na: 2 })) await page.fill(`#foodForm [name=${k}]`, String(v));
+  await page.click('#foodForm .primary');
+  await page.click('#unitWrap label:nth-child(2)');
+  assert.equal(await page.inputValue('#amountForm [name=qty]'), '200');
+  await page.fill('#amountForm [name=qty]', '150');
+  assert.deepEqual(await totals(page), ['195', '3.8g', '42.8g', '0.4g']);
+  assert.equal(await page.inputValue('#amountForm [name=meal]'), 'Snack');
+  await shot(page, '390-grams');
+  await page.click('#amountForm .primary'); await saves(page);
+  last = (await logged(page)).at(-1);
+  assert.deepEqual([last.name, last.qty, last.servingG, last.fib], ['Rice, cooked', 0.75, 200, null]);
+  let foods = (await db(page))['cal/settings'].foods;
+  assert.deepEqual([foods.length, foods.at(-1).servingG, foods.at(-1).k], [4, 200, null]);
+  // Edit, then delete with undo.
+  await pick(page, 'Rice, cooked'); await page.click('#amountEdit');
+  await page.fill('#foodForm [name=servingG]', ''); await page.fill('#foodForm [name=cal]', '250'); await page.click('#foodForm .primary');
+  assert.deepEqual((await totals(page))[0], '250');
+  await saves(page); foods = (await db(page))['cal/settings'].foods;
+  assert.deepEqual([foods.length, foods.at(-1).cal, 'servingG' in foods.at(-1)], [4, 250, false]);
+  await page.click('#amountDelete'); await saves(page);
+  assert.equal((await db(page))['cal/settings'].foods.length, 3);
+  await page.click('#toastUndo'); await saves(page);
+  assert.equal((await db(page))['cal/settings'].foods.length, 4);
+  await page.click('#addClose');
+  assert.match(await page.textContent('#log'), /Rice, cooked 150 g/);
+  assert.equal((await logged(page)).length, before + 2);
+  assert.deepEqual(page.problems, []);
+});
+
+check('barcode: found, saved, not found, missing calories, camera stops', async () => {
+  const page = await open(390);
+  page.products = {
+    '0012345678905': { product_name: 'Oat bar', brands: 'Acme', serving_quantity: 40, serving_quantity_unit: 'g', nutriments: { 'energy-kcal_100g': 450, proteins_100g: 10, carbohydrates_100g: 60, fat_100g: 15, sodium_100g: 0.25 } },
+    '96385074': { product_name: 'Mystery', nutriments: { proteins_100g: 3 } }
+  };
+  const live = () => page.evaluate(() => window.tracks.filter(t => t.readyState === 'live').length);
+  const scan = async code => { await page.evaluate(c => { window.fakeScan = c; }, code); await page.click('#scanOpen'); };
+  await go(page, 'food/today');
+  await page.click('#fab');
+  await page.click('#scanOpen'); await page.waitForFunction(() => window.tracks.some(t => t.readyState === 'live'));
+  if (shots) await page.screenshot({ path: `${shots}/390-scan.png` });
+  await page.click('#addClose'); await page.waitForTimeout(250);
+  assert.equal(await live(), 0, 'closing the sheet stops the camera');
+  await page.click('#fab');
+  await scan({ rawValue: '0012345678905', format: 'ean_13' });
+  await page.waitForSelector('#amountForm:not([hidden])');
+  assert.equal(await page.textContent('#amountName'), 'Oat bar (Acme)');
+  assert.deepEqual(await totals(page), ['180', '4g', '24g', '6g']);
+  assert.equal(await live(), 0);
+  await page.click('#amountForm .primary'); await saves(page);
+  const food = (await db(page))['cal/settings'].foods.at(-1);
+  assert.deepEqual([food.barcode, food.servingG, food.na, food.k, 'serving' in food], ['0012345678905', 40, 100, null, false]);
+  await scan({ rawValue: '0012345678905', format: 'ean_13' });
+  await page.waitForSelector('#amountForm:not([hidden])');
+  assert.deepEqual(page.lookups, ['0012345678905'], 'a saved barcode is not looked up again');
+  await page.click('#amountForm [data-back]');
+  await scan({ rawValue: '96385074', format: 'ean_8' });
+  await page.waitForSelector('#foodDialog.open');
+  assert.match(await page.textContent('#foodWhy'), /missing calories, carbs, fat/);
+  assert.equal(await page.inputValue('#foodForm [name=p]'), '3');
+  if (shots) await page.screenshot({ path: `${shots}/390-barcode-form.png` });
+  await page.click('#foodCancel');
+  await scan({ rawValue: '4006381333931', format: 'ean_13' });
+  await page.waitForSelector('#foodDialog.open');
+  assert.match(await page.textContent('#foodWhy'), /no product for barcode 4006381333931/);
+  for (const [k, v] of Object.entries({ name: 'Label food', cal: 100, p: 1, c: 2, f: 3 })) await page.fill(`#foodForm [name=${k}]`, String(v));
+  await page.click('#foodForm .primary'); await saves(page);
+  assert.equal((await db(page))['cal/settings'].foods.at(-1).barcode, '4006381333931');
+  assert.equal(page.lookups.length, 3);
+  assert.deepEqual(page.problems.filter(p => !p.includes('404')), []); // the browser itself reports the missing product
+});
+
+check('recipes: yield splits the total, and old meals stay one serving', async () => {
+  const page = await open(390);
+  await go(page, 'food/today');
+  await page.click('#fab'); await page.click('[data-tab=meals]');
+  await pick(page, 'Post-lift plate');
+  assert.deepEqual(await totals(page), ['1100', '112g', '100g', '26g']);
+  await page.click('#amountEdit');
+  assert.equal(await page.inputValue('#bYield'), '1');
+  await page.fill('#bYield', '4');
+  assert.match(await page.textContent('#bTotal'), /^275 cal/);
+  await page.locator('#bResults .foodrow').first().click();
+  assert.equal(await page.locator('#bItems .bi').count(), 3);
+  await page.locator('[data-bremove]').last().click();
+  await page.click('#bSave'); await saves(page);
+  const meal = (await db(page))['cal/settings'].meals[0];
+  assert.deepEqual([meal.id, meal.yield, meal.items.length, meal.cat], ['m1', 4, 2, 'Dinner']);
+  await pick(page, 'Post-lift plate'); await page.fill('#amountForm [name=qty]', '2'); await page.click('#amountForm .primary'); await saves(page);
+  const last = (await logged(page)).at(-1);
+  assert.deepEqual([last.cal, last.qty, last.na, last.k], [275, 2, 300, null]);
+  await page.click('#newMeal'); await page.click('#bSave');
+  assert.match(await page.textContent('#bMsg'), /name/);
+  assert.deepEqual(page.problems, []);
+});
+
+check('copy a meal from yesterday, copy a day, weekly average', async () => {
+  const page = await open(390), start = await logged(page);
+  await go(page, 'food/today');
+  await page.click('[data-copymeal=Lunch]'); await saves(page);
+  let now = await logged(page);
+  const source = (await logged(page, shiftKey(today, -1))).filter(e => e.meal === 'Lunch');
+  assert.equal(now.length, start.length + 1);
+  const { cat, ...plain } = source[0];
+  assert.deepEqual({ ...now.at(-1), id: 0 }, { ...plain, id: 0 });
+  assert.notEqual(now.at(-1).id, source[0].id);
+  await page.click('#toastUndo'); await saves(page);
+  assert.deepEqual(await logged(page), start);
+  await go(page, 'food/history');
+  await page.click(`[data-copyday="${shiftKey(today, -2)}"]`); await saves(page);
+  now = await logged(page);
+  assert.equal(now.length, start.length + 2);
+  assert.equal(await page.evaluate(() => location.hash), '#food/history');
+  assert.deepEqual((await db(page))[`cal/day-${today}`].water, [16, 32]);
+  const saved = await db(page), monday = weekStart(today);
+  const days = Array.from({ length: 7 }, (_, i) => saved[`cal/day-${shiftKey(monday, i)}`]?.entries).filter(l => l?.length);
+  const cal = days.flat().reduce((n, e) => n + e.cal * e.qty, 0) / days.length;
+  assert.ok((await page.textContent('#weekAvg')).includes(String(Math.round(cal * 10) / 10)));
+  assert.match(await page.textContent('#weekNote'), new RegExp(`^${days.length} day`));
+  assert.deepEqual(page.problems, []);
+});
+
 check('nothing can be saved until weights have loaded', async () => {
   const page = await open(390);
   await page.evaluate(() => sessionStorage.setItem('fake-silent', 'cal/weights'));
   await page.reload();
   await go(page, 'food/today');
   await page.waitForTimeout(200);
-  for (const id of ['#waterGoal', '#editTargets', '[data-water="8"]']) assert.equal(await page.locator(id).first().isDisabled(), true, id);
+  for (const id of ['#waterGoal', '#editTargets', '[data-water="8"]', '#fab']) assert.equal(await page.locator(id).first().isDisabled(), true, id);
   await go(page, 'progress/weight');
   assert.equal(await page.locator('#weightForm button').isDisabled(), true);
   await page.click('#openSettings');
