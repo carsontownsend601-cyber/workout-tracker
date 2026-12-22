@@ -1,8 +1,10 @@
 import { F, fs, userCol } from "./firebase.js";
+import { setStatus, clearStatus } from "./status.js";
+import { dateKey, parseKey, shiftKey, weightSeries } from "./stats.js";
 
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const METRICS = [
-  { key: "cal", name: "Calories", unit: "", color: "var(--cal)" },
+  { key: "cal", name: "Calories", unit: "", color: "var(--ink)" },
   { key: "p", name: "Protein", unit: "g", color: "var(--p)" },
   { key: "c", name: "Carbs", unit: "g", color: "var(--c)" },
   { key: "f", name: "Fat", unit: "g", color: "var(--f)" },
@@ -27,12 +29,6 @@ const state = {
 };
 
 // ---------- helpers ----------
-function dateKey(d) {
-  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-function parseKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); }
-function shiftKey(k, n) { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); }
 function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
 function round(n) { return Math.round(n * 10) / 10; }
 function fmt(n) { return Number.isInteger(round(n)) ? String(round(n)) : round(n).toFixed(1); }
@@ -55,52 +51,39 @@ function nutrients(o) {
 }
 function $(id) { return document.getElementById(id); }
 
-function setBanner(text, isError) {
-  const b = $("banner");
-  if (!text) { b.hidden = true; return; }
-  b.hidden = false; b.textContent = text; b.className = "banner" + (isError ? " err" : "");
-}
-
 // ---------- storage ----------
 let col = null; // users/{uid}/cal
 function settingsRef() { return F.doc(col, "settings"); }
 function dayRef(k) { return F.doc(col, "day-" + k); }
 
 const queues = {};
+// Writes to one document run in order. Every write replaces the whole document, so none may start before the load.
 function writeDoc(ref, data) {
+  if (!state.ready) throw new Error("Tried to save before your data loaded.");
   const prev = queues[ref.path] || Promise.resolve();
-  const next = prev.then(() => F.setDoc(ref, data)).catch(e => {
-    if (e && e.code === "quota_exceeded") setBanner("Storage is full. Delete some old entries to keep logging.", true);
-    else setBanner("Could not save: " + (e && e.message ? e.message : e), true);
-  });
-  queues[ref.path] = next;
-  return next;
+  queues[ref.path] = prev.then(() => F.setDoc(ref, data))
+    .then(() => clearStatus(ref.path), e => setStatus(ref.path, "Could not save: " + e.message));
 }
 
-function saveSettings(patch) {
-  const base = state.settings || { targets: null, foods: [] };
-  const next = {
-    ...base,
-    foods: base.foods.map(f => ({ ...f })),
-    meals: (base.meals || []).map(m => ({ ...m, items: m.items.map(i => ({ ...i })) })),
-    ...patch,
-  };
-  state.settings = next;
+// The loaded settings, or null until they arrive.
+export function getSettings() { return state.ready ? state.settings : null; }
+export function saveSettings(patch) {
+  state.settings = { ...state.settings, ...patch };
+  writeDoc(settingsRef(), state.settings);
   render();
-  return writeDoc(settingsRef(), next);
 }
 
 function saveDay(k, entries) {
   state.days.set(k, entries);
   render();
-  return writeDoc(dayRef(k), { date: k, entries, water: state.water.get(k) || [] });
+  writeDoc(dayRef(k), { date: k, entries, water: state.water.get(k) || [] });
 }
 
 // Water is a list of amounts in oz, so the last add can be undone.
 function saveWater(k, water) {
   state.water.set(k, water);
   render();
-  return writeDoc(dayRef(k), { date: k, entries: state.days.get(k) || [], water });
+  writeDoc(dayRef(k), { date: k, entries: state.days.get(k) || [], water });
 }
 
 // ---------- actions ----------
@@ -176,6 +159,7 @@ function render() {
   renderHistory();
   renderWeight();
   renderWater();
+  document.dispatchEvent(new Event("datachange"));
 }
 
 const WATER_DEFAULT = 128; // 1 gallon
@@ -187,6 +171,7 @@ function renderWater() {
   $("waterNum").textContent = `${fmt(oz)} / ${fmt(goal)} oz`;
   $("waterSub").textContent = oz >= goal ? "Goal met" : `${fmt(goal - oz)} oz to go (${Math.round(oz / goal * 100)}%)`;
   if (document.activeElement !== $("waterGoal")) $("waterGoal").value = goal;
+  $("waterGoal").disabled = !state.ready;
   $("waterForm").querySelectorAll("button").forEach(b => b.disabled = !state.ready);
   $("waterUndo").disabled = !state.ready || !(state.water.get(state.date) || []).length;
 }
@@ -229,7 +214,7 @@ function renderTotals() {
   const rings = small.map(x => {
     const pct = x.goal ? Math.min(100, x.val / x.goal * 100) : 0;
     const over = x.overIsBad && x.goal != null && x.val > x.goal;
-    const col = over ? "var(--over)" : x.color;
+    const col = over ? "var(--down)" : x.color;
     return `<div class="mring">
       <svg viewBox="0 0 64 64" role="img" aria-label="${x.name}: ${fmt(x.val)}${x.unit}${x.goal != null ? ` of ${fmt(x.goal)}${x.unit}` : ""}">
         <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
@@ -252,7 +237,7 @@ function renderTotals() {
     return `<div class="metric">
       <div class="name">${m.name} <span class="kind">${m.kind === "min" ? "goal" : "limit"}</span></div>
       <div class="num small">${fmt(t[m.key])}${m.unit}${goal != null ? ` <small>/ ${fmt(goal)}${m.unit}</small>` : ""}</div>
-      <div class="bar"><i style="width:${pct}%; background:${over ? "var(--over)" : met ? "var(--c)" : "var(--muted)"}"></i></div>
+      <div class="bar"><i style="width:${pct}%; background:${over ? "var(--down)" : met ? "var(--ink)" : "var(--muted)"}"></i></div>
       <div class="left${over ? " over" : ""}">${left}</div>
     </div>`;
   }).join("");
@@ -327,7 +312,7 @@ function renderHistory() {
       const label = k === today ? "Today" : parseKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
       return `<tr class="click" data-day="${k}">
         <td>${label}</td><td>${t.cal ? fmt(t.cal) : "-"}</td>
-        <td class="histbar"><div class="bar"><i style="width:${(t.cal / maxCal) * 100}%; background:${over ? "var(--over)" : "var(--cal)"}"></i></div></td>
+        <td class="histbar"><div class="bar"><i style="width:${(t.cal / maxCal) * 100}%; background:${over ? "var(--down)" : "var(--muted)"}"></i></div></td>
         <td>${t.cal ? fmt(t.p) : "-"}</td><td>${t.cal ? fmt(t.c) : "-"}</td><td>${t.cal ? fmt(t.f) : "-"}</td>
         <td>${waterOz(k) ? fmt(waterOz(k)) + " oz" : "-"}</td>
       </tr>`;
@@ -523,7 +508,7 @@ $("log").onclick = e => {
 
 $("history").onclick = e => {
   const row = e.target.closest("[data-day]");
-  if (row) { state.date = row.dataset.day; render(); location.hash = "today"; }
+  if (row) { state.date = row.dataset.day; render(); location.hash = "food/today"; }
 };
 
 // ---------- OSU dining ----------
@@ -633,7 +618,7 @@ function renderMeals() {
   const sorted = [...meals].sort((a, b) => a.name.localeCompare(b.name));
   list.innerHTML = groupByCat(sorted).map(([cat, group]) => catHeader(cat) + group.map(m => {
     const t = mealTotal(m.items);
-    return `<div class="saved" style="grid-template-columns: 1fr auto auto auto auto">
+    return `<div class="saved">
       <div><div>${esc(m.name)} <span class="meta">· ${m.items.length} item${m.items.length === 1 ? "" : "s"}</span></div>
       <div class="meta">${fmt(t.cal)} cal · P ${fmt(t.p)} · C ${fmt(t.c)} · F ${fmt(t.f)}</div></div>
       <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-mealqty="${m.id}">
@@ -709,7 +694,7 @@ function renderBuilderResults() {
   const q = $("bSearch").value.trim().toLowerCase();
   builderShown = builderCandidates().filter(x => x.name.toLowerCase().includes(q))
     .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
-  $("bResults").innerHTML = builderShown.length ? builderShown.map((x, idx) => `<div class="saved" style="grid-template-columns: 1fr auto auto">
+  $("bResults").innerHTML = builderShown.length ? builderShown.map((x, idx) => `<div class="saved">
     <div><div>${esc(x.name)}${x.est ? `<span class="est">est.</span>` : ""}</div>
     <div class="meta">${fmt(x.cal)} cal · P ${fmt(x.p)} · C ${fmt(x.c)} · F ${fmt(x.f)}${x.note ? ` · ${esc(x.note)}` : ""}</div></div>
     <input type="number" min="0.1" step="any" value="1" aria-label="Servings" data-bresqty="${idx}">
@@ -805,17 +790,6 @@ const DAY = 86400000;
 
 function weightsRef() { return F.doc(col, "weights"); }
 
-// Sorted [{ date, t, lb, avg }] where avg is the mean of weigh-ins in the 7 days ending that date.
-function weightSeries() {
-  const pts = Object.entries(weight.entries).map(([date, lb]) => ({ date, t: parseKey(date).getTime(), lb }))
-    .sort((a, b) => a.t - b.t);
-  for (const p of pts) {
-    const win = pts.filter(q => q.t <= p.t && q.t > p.t - 7 * DAY);
-    p.avg = win.reduce((s, q) => s + q.lb, 0) / win.length;
-  }
-  return pts;
-}
-
 function goalRate() {
   const pr = state.settings && state.settings.profile;
   return pr ? pr.offset * 7 / 3500 : null; // lb per week
@@ -823,9 +797,7 @@ function goalRate() {
 
 function saveWeight(date, lb) {
   const entries = { ...weight.entries, [date]: lb };
-  weight.entries = entries;
-  renderWeight();
-  writeDoc(weightsRef(), { entries });
+  writeWeights(entries);
   const latest = Object.keys(entries).sort().pop();
   const s = state.settings;
   if (date === latest && s && s.profile) {
@@ -836,7 +808,7 @@ function saveWeight(date, lb) {
 
 function writeWeights(entries) {
   weight.entries = entries;
-  renderWeight();
+  render();
   writeDoc(weightsRef(), { entries });
 }
 
@@ -886,8 +858,8 @@ function renderChart(all) {
   const gr = goalRate();
   $("chartLegend").innerHTML =
     `<span><svg width="10" height="10"><circle cx="5" cy="5" r="4" fill="var(--muted)"/></svg>Weigh-in</span>` +
-    `<span><svg width="18" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--s-avg)" stroke-width="2"/></svg>7-day average</span>` +
-    (gr != null ? `<span><svg width="18" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--s-pace)" stroke-width="2" stroke-dasharray="5 4"/></svg>Goal pace (${signed(round(gr * 100) / 100, " lb")}/wk)</span>` : "");
+    `<span><svg width="18" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--ink)" stroke-width="2"/></svg>7-day average</span>` +
+    (gr != null ? `<span><svg width="18" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 4"/></svg>Goal pace (${signed(round(gr * 100) / 100, " lb")}/wk)</span>` : "");
   if (pts.length < 2) {
     svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${pts.length ? "Log one more weigh-in to see a graph." : "No weigh-ins in this range."}</text>`;
     return;
@@ -912,10 +884,10 @@ function renderChart(all) {
     grid += `<text x="${x(t)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === ticks - 1 ? "end" : "middle"}">${new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text>`;
   }
   const avgPath = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t)},${y(p.avg)}`).join("");
-  const paceLine = pace ? `<line x1="${x(t0)}" y1="${y(pace(t0))}" x2="${x(t1)}" y2="${y(pace(t1))}" stroke="var(--s-pace)" stroke-width="2" stroke-dasharray="6 5"/>` : "";
+  const paceLine = pace ? `<line x1="${x(t0)}" y1="${y(pace(t0))}" x2="${x(t1)}" y2="${y(pace(t1))}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 5"/>` : "";
   const dots = pts.map(p => `<circle cx="${x(p.t)}" cy="${y(p.lb)}" r="4" fill="var(--muted)" stroke="var(--card)" stroke-width="2"/>`).join("");
   svg.innerHTML = grid + paceLine +
-    `<path d="${avgPath}" fill="none" stroke="var(--s-avg)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` + dots +
+    `<path d="${avgPath}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` + dots +
     `<line id="cross" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="2 3" visibility="hidden"/>` +
     `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
   svg.__geom = { x, pace, W };
@@ -944,27 +916,37 @@ function chartLeave() {
 
 function renderWeight() {
   if ($("page-weight").hidden) return;
-  const pts = weightSeries();
+  const pts = weightSeries(weight.entries);
   renderWeightStats(pts);
   renderChart(pts);
   renderWeightTable(pts);
   $("weightForm").querySelector("button").disabled = !state.ready;
 }
 
-export const TABS = ["today", "history", "weight"];
+const PAGES = ["today", "history", "weight"];
 export function showTab(name) {
-  document.querySelectorAll("#cal .subtab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.page === name)));
-  for (const t of TABS) $("page-" + t).hidden = name !== t;
+  for (const p of PAGES) $("page-" + p).hidden = name !== p;
   $("datenav").hidden = name !== "today";
   $("fab").hidden = name !== "today";
   renderWeight();
+}
+
+// What the Home tab shows about food and body weight, or null until the data has loaded.
+export function homeData() {
+  if (!state.ready) return null;
+  const today = dateKey(new Date());
+  const pts = weightSeries(weight.entries);
+  return {
+    eaten: sum(state.days.get(today) || []), targets: state.settings.targets,
+    water: waterOz(today), waterGoal: waterGoal(),
+    weight: pts.length ? pts[pts.length - 1] : null,
+  };
 }
 $("fab").onclick = () => {
   if ($("addCard").classList.contains("collapsed")) $("addCard").querySelector("h2").click();
   $("addCard").scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
-document.querySelectorAll("#cal .subtab").forEach(b => b.onclick = () => { location.hash = b.dataset.page; });
 $("rangeTabs").onclick = e => {
   const b = e.target.closest("[data-range]");
   if (!b) return;
@@ -1090,49 +1072,43 @@ $("importFile").onchange = async e => {
     for (const [id, d] of Object.entries(o.days)) b.set(F.doc(col, id), d);
     await b.commit();
     $("importCard").hidden = true;
-  } catch (err) { setBanner("Import failed: " + err.message, true); }
+    clearStatus("import");
+  } catch (err) { setStatus("import", "Import failed: " + err.message); }
 };
 $("toastClose").onclick = hideToast;
 
 (async function start() {
   col = await userCol("cal");
 
-  let settingsLoaded = false, daysLoaded = false;
-  const timer = setTimeout(() => setBanner("Your data can't be reached yet. Check your connection.", true), 10000);
-  function maybeReady() {
-    if (!settingsLoaded || !daysLoaded) return;
+  const waiting = new Set(["settings", "weights", "days"]);
+  setStatus("cal-load", "Loading your food log…", "info");
+  const timer = setTimeout(() => setStatus("cal-load", "Your food log can't be reached yet. Check your connection."), 10000);
+  // Ready only when all three have come from the server, because every save replaces a whole document.
+  function loaded(part, snap) {
+    if (snap.metadata.fromCache || !waiting.delete(part) || waiting.size) return;
     clearTimeout(timer);
-    if (!state.ready) {
-      state.ready = true;
-      setBanner(null);
-      render();
-      if (!state.settings.targets) $("importCard").hidden = false;
-    }
+    clearStatus("cal-load");
+    state.ready = true;
+    $("importCard").hidden = !!state.settings.targets;
   }
   function onError(e) {
     clearTimeout(timer);
-    setBanner("Could not load your data: " + (e && e.message ? e.message : e), true);
+    setStatus("cal-load", "Could not load your food log: " + e.message);
   }
 
   F.onSnapshot(settingsRef(), snap => {
-    const d = snap.exists() ? snap.data() : null;
-    state.settings = {
-      targets: d && d.targets ? { ...d.targets } : null,
-      profile: d && d.profile ? { ...d.profile } : null,
-      macroOverrides: d && d.macroOverrides ? { ...d.macroOverrides } : {},
-      foods: d && d.foods ? d.foods.map(f => ({ ...f })) : [],
-      meals: d && d.meals ? d.meals.map(m => ({ ...m, items: m.items.map(i => ({ ...i })) })) : [],
-      waterGoal: d && d.waterGoal ? d.waterGoal : null,
-    };
+    // Keep every stored field, so saving the document never drops one this code doesn't know.
+    state.settings = { targets: null, profile: null, macroOverrides: {}, foods: [], meals: [], waterGoal: null, ...snap.data() };
     if (state.settings.targets) $("importCard").hidden = true;
-    if (!snap.metadata.fromCache) settingsLoaded = true;
-    render(); maybeReady();
+    loaded("settings", snap);
+    render();
   }, onError);
 
   F.onSnapshot(weightsRef(), snap => {
     const d = snap.exists() ? snap.data() : null;
     weight.entries = d && d.entries ? { ...d.entries } : {};
-    renderWeight();
+    loaded("weights", snap);
+    render();
   }, onError);
 
   F.onSnapshot(F.query(col, F.orderBy("date", "desc"), F.limit(400)), snap => {
@@ -1145,7 +1121,7 @@ $("toastClose").onclick = hideToast;
     }
     state.days = days;
     state.water = water;
-    if (!snap.metadata.fromCache) daysLoaded = true;
-    render(); maybeReady();
+    loaded("days", snap);
+    render();
   }, onError);
 })();

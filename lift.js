@@ -1,4 +1,6 @@
 import { F, userCol } from './firebase.js';
+import { setStatus, clearStatus } from './status.js';
+import { bestE1rm, compareSession, dateKey, daysSinceRest, isUni, lastEntry, moveUp, repRange, topWeight, volume, workingSets } from './stats.js';
 
 const DAY = { A: 'Anterior', P: 'Posterior' };
 const SEED = {
@@ -11,13 +13,11 @@ const METRICS = {
   vol: { label: 'Volume', long: 'Volume (weight × reps)' }
 };
 
-export const TABS = ['log', 'progress', 'calendar', 'plan'];
-function initialTab() { const h = location.hash.slice(1); return TABS.includes(h) ? h : 'log'; }
-const S = { ready: false, plan: null, sessions: [], tab: initialTab(), day: 'A', date: today(), draft: {}, metric: 'top', exId: null, selIdx: null, pending: null, msg: '', err: '', calDay: null };
+const S = { ready: false, plan: null, sessions: [], tab: 'log', day: 'A', date: today(), draft: {}, metric: 'top', exId: null, selIdx: null, pending: null, msg: '', calDay: null, saving: false };
 let store, queue = Promise.resolve(), planTimer = null;
 
 /* ---------- helpers ---------- */
-function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function today() { return dateKey(new Date()); }
 function sd(s) { const [y, m, d] = s.split('-').map(Number); const o = { month: 'short', day: 'numeric' }; if (y !== new Date().getFullYear()) o.year = 'numeric'; return new Date(y, m - 1, d).toLocaleDateString('en-US', o); }
 const fmt = n => String(Math.round(n * 100) / 100);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,7 +29,6 @@ function seedPlan() {
   return { A: SEED.A.map(mk), P: SEED.P.map(mk) };
 }
 function seedInc(id) { const r = [...SEED.A, ...SEED.P].find(x => x[0] === id); return r ? r[4] : 5; }
-const isUni = s => s.rl !== undefined;
 const UNIHEAD = '<div class="set uni sethead" aria-hidden="true"><span></span><span>Weight</span><span></span><span>Left</span><span>Right</span></div>';
 function findEx(id) { return [...S.plan.A, ...S.plan.P].find(e => e.id === id); }
 
@@ -38,7 +37,7 @@ async function openStore() {
   const col = await userCol('docs');
   return {
     async load() {
-      const snap = await F.getDocs(col);
+      const snap = await F.getDocsFromServer(col);
       let plan = null; const sessions = [];
       snap.forEach(d => {
         const v = d.data();
@@ -52,13 +51,11 @@ async function openStore() {
     deleteSession: id => F.deleteDoc(F.doc(col, id))
   };
 }
-function renderStatus() {
-  const el = document.getElementById('liftStatus');
-  el.textContent = S.err;
-  el.className = S.err ? 'err' : '';
-}
-function enqueue(fn) {
-  queue = queue.then(fn).then(() => { if (S.err) { S.err = ''; renderStatus(); } }).catch(e => { S.err = (e && e.message) || 'Save failed.'; renderStatus(); });
+// Writes run one at a time. An error stays on screen until that same thing saves.
+function enqueue(name, fn) {
+  const job = queue.then(fn);
+  queue = job.then(() => clearStatus(name), e => setStatus(name, 'Could not save: ' + e.message));
+  return job;
 }
 function schedulePlanSave() {
   clearTimeout(planTimer);
@@ -68,30 +65,15 @@ function flushPlan() {
   if (planTimer === null) return;
   clearTimeout(planTimer); planTimer = null;
   const snapshot = clone(S.plan);
-  enqueue(() => store.savePlan(snapshot));
+  enqueue('plan', () => store.savePlan(snapshot)).catch(() => {}); // shown by enqueue
 }
 window.addEventListener('pagehide', flushPlan);
 
 /* ---------- data helpers ---------- */
-function lastEntry(exId) {
-  for (let i = S.sessions.length - 1; i >= 0; i--) {
-    const e = S.sessions[i].entries[exId];
-    if (e) return { date: S.sessions[i].date, sets: e.sets };
-  }
-  return null;
-}
-function topReps(ex) { const m = String(ex.reps).match(/(\d+)\s*$/); return m ? +m[1] : 8; }
-function moveUp(ex) {
-  const le = lastEntry(ex.id);
-  if (!le || !(ex.inc > 0) || le.sets.length < ex.sets) return null;
-  const w = le.sets[0].w, top = topReps(ex);
-  if (!le.sets.every(s => s.w === w && (isUni(s) ? s.rl >= top && s.rr >= top : s.r >= top))) return null;
-  return { from: w, to: w + ex.inc, top };
-}
 function prefill(ex, i) {
-  const up = moveUp(ex);
+  const le = lastEntry(S.sessions, ex.id);
+  const up = le && moveUp(ex, le.sets);
   if (up) return fmt(up.to);
-  const le = lastEntry(ex.id);
   if (le) return fmt((le.sets[i] || le.sets[le.sets.length - 1]).w);
   return ex.start === '' || ex.start == null ? '' : fmt(ex.start);
 }
@@ -102,11 +84,13 @@ function getDraft(exId, i) {
 /* Unsaved sets live on this device until the session is confirmed, so a page reload keeps them. */
 const DRAFT_KEY = 'liftlog.draft';
 function saveDraft() {
-  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ day: S.day, date: S.date, draft: S.draft })); } catch (e) { /* storage blocked: draft stays in memory only */ }
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ day: S.day, date: S.date, draft: S.draft }));
+    clearStatus('draft');
+  } catch (e) { setStatus('draft', 'Could not keep your unsaved sets on this device: ' + e.message); }
 }
 function restoreDraft() {
-  let d = null;
-  try { d = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { /* storage blocked */ }
+  const d = JSON.parse(localStorage.getItem(DRAFT_KEY));
   if (!d || !Object.keys(d.draft).length) return;
   S.draft = d.draft; S.day = d.day; S.date = d.date;
 }
@@ -115,11 +99,10 @@ function setDraft(exId, i, k, v) {
   (S.draft[exId] || (S.draft[exId] = []))[i] = { ...cur, [k]: v };
   saveDraft();
 }
-function repsOf(s, side) { return isUni(s) ? (side === 'L' ? s.rl : side === 'R' ? s.rr : Math.max(s.rl, s.rr)) : s.r; }
 function metricVal(sets, side) {
-  if (S.metric === 'top') return Math.max(...sets.map(s => s.w));
-  if (S.metric === 'e1rm') return Math.round(Math.max(...sets.map(s => s.w * (1 + repsOf(s, side) / 30))) * 10) / 10;
-  return sets.reduce((a, s) => a + s.w * repsOf(s, side), 0);
+  if (S.metric === 'top') return topWeight(sets);
+  if (S.metric === 'e1rm') return Math.round(bestE1rm(sets, side) * 10) / 10;
+  return volume(sets, side);
 }
 function loggedExercises() {
   const names = {};
@@ -142,7 +125,7 @@ function logView() {
   const hint = last ? `Last session: ${DAY[last.day]}, ${sd(last.date)}.` : 'No sessions yet. Weights start from your plan.';
   const list = S.plan[S.day];
   const exs = list.map(ex => {
-    const le = lastEntry(ex.id);
+    const le = lastEntry(S.sessions, ex.id);
     const sub = `${ex.sets} ${ex.sets === 1 ? 'set' : 'sets'}, ${esc(ex.reps)} reps` + (le ? `. Last, ${sd(le.date)}: ${setsText(le.sets)}` : '');
     const rows = Array.from({ length: ex.sets }, (_, i) => {
       const d = getDraft(ex.id, i), ls = le && le.sets[i];
@@ -154,7 +137,7 @@ function logView() {
         <input inputmode="decimal" autocomplete="off" data-k="w" data-ex="${ex.id}" data-i="${i}" value="${esc(d.w)}" aria-label="${esc(nameOf(ex))} set ${i + 1} weight in pounds">
         <span class="x">lb ×</span>${reps}</div>`;
     }).join('');
-    const up = moveUp(ex);
+    const up = le && moveUp(ex, le.sets);
     const upNote = up ? `<p class="up">You hit ${up.top} reps on every set at ${fmt(up.from)} lb. Move up to <b>${fmt(up.to)} lb</b> (+${fmt(ex.inc)}).</p>` : '';
     return `<section class="ex"><h2>${esc(nameOf(ex))}</h2><p class="sub">${sub}</p>${upNote}${ex.uni ? UNIHEAD : ''}${rows}</section>`;
   }).join('');
@@ -186,22 +169,19 @@ function chartSvg(pts, sel) {
   const paths = pts[0].vs.map((_, k) => `<path class="ln${k ? ' ln2' : ''}" d="${pts.map((p, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p.vs[k]).toFixed(1)).join(' ')}"/>`).join('');
   const n = pts.length;
   const xi = [...new Set(n <= 4 ? pts.map((_, i) => i) : [0, Math.round((n - 1) / 3), Math.round(2 * (n - 1) / 3), n - 1])];
-  const xl = xi.map(i => `<text class="ax" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${sd(pts[i].date)}</text>`).join('');
+  const xl = xi.map(i => `<text class="ax" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="${i && i === n - 1 ? 'end' : 'middle'}">${sd(pts[i].date)}</text>`).join('');
   const dots = pts.map((p, i) => p.vs.map((v, k) => `<circle class="${i === sel ? 'sel' : 'pt'}${k ? '2' : ''}" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === sel ? 8 : 5}"/>`).join('')).join('');
   const hits = pts.map((p, i) => `<circle class="hit" tabindex="0" role="button" aria-label="${sd(p.date)}: ${fmt(p.v)} pounds" data-act="pt" data-i="${i}" cx="${X(i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="20"/>`).join('');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart">${grid}${paths}${dots}${xl}${hits}</svg>`;
 }
 
-function progressView() {
-  if (S.edit) return editView();
-  const note = S.msg ? `<p class="msg" role="status" style="margin:0 0 12px">${esc(S.msg)}</p>` : '';
+function chartsView() {
   const list = loggedExercises();
-  const hist = historyHtml();
   if (!list.length) {
-    return `<p class="muted pad">No sessions logged yet. Save a session on the Log tab and your lifts chart here.</p>`;
+    return `<p class="muted pad">No sessions logged yet. Save one under Train and your lifts chart here.</p>`;
   }
   if (!list.some(e => e.id === S.exId)) { S.exId = list[0].id; S.selIdx = null; }
-  const sess = S.sessions.filter(s => s.entries[S.exId]);
+  const sess = S.sessions.filter(s => s.entries[S.exId] && workingSets(s.entries[S.exId].sets).length);
   const two = S.metric !== 'top' && sess.some(s => s.entries[S.exId].sets.some(isUni));
   const sides = two ? ['L', 'R'] : [null];
   const pts = sess.map(s => { const sets = s.entries[S.exId].sets, vs = sides.map(x => metricVal(sets, x)); return { date: s.date, sets, vs, v: Math.max(...vs) }; });
@@ -214,35 +194,26 @@ function progressView() {
     return `${lab}Latest ${fmt(l)} lb, ${diff >= 0 ? 'up' : 'down'} ${fmt(Math.abs(diff))} lb (${pct}%) since ${sd(pts[0].date)}. Best ${fmt(best)} lb.`;
   }).join('<br>');
   const p = pts[sel];
-  return `${note}<label class="field" style="margin-top:0"><span>Exercise</span>
+  return `<label class="field" style="margin-top:0"><span>Exercise</span>
       <select id="exsel">${list.map(e => `<option value="${e.id}"${e.id === S.exId ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
     <div class="seg three" role="group" aria-label="Metric" style="margin-top:12px">${Object.keys(METRICS).map(k => `<button data-act="metric" data-v="${k}" aria-pressed="${S.metric === k}">${METRICS[k].label}</button>`).join('')}</div>
-    <div class="panel">${chartSvg(pts, sel)}${two ? '<div class="clegend"><span><i style="background:var(--accent)"></i>Left</span><span><i class="dash"></i>Right</span></div>' : ''}</div>
+    <div class="panel">${chartSvg(pts, sel)}${two ? '<div class="clegend"><span><i class="solid"></i>Left</span><span><i class="dash"></i>Right</span></div>' : ''}</div>
     <p class="sumline">${sum}</p>
-    <p class="detail"><b>${sd(p.date)}</b> ${setsText(p.sets)}. ${METRICS[S.metric].long}: ${two ? `left ${fmt(p.vs[0])} lb, right ${fmt(p.vs[1])} lb` : fmt(p.v) + ' lb'}.</p>
-    ${hist}`;
+    <p class="detail"><b>${sd(p.date)}</b> ${setsText(p.sets)}. ${METRICS[S.metric].long}: ${two ? `left ${fmt(p.vs[0])} lb, right ${fmt(p.vs[1])} lb` : fmt(p.v) + ' lb'}.</p>`;
 }
 
-function historyHtml() {
-  const rows = S.sessions.slice().reverse().map(s => {
-    const n = Object.values(s.entries).reduce((a, e) => a + e.sets.length, 0);
-    const armed = S.pending === 's:' + s.id;
-    return `<li><span><span class="what">${DAY[s.day]}, ${sd(s.date)}</span><br><span class="muted small">${Object.keys(s.entries).length} exercises, ${n} sets</span></span>
-      <span class="rowacts"><button class="link" data-act="editsess" data-id="${s.id}">Edit</button>
+function sessionRow(s) {
+  const lifts = Object.values(s.entries), n = lifts.reduce((a, e) => a + e.sets.length, 0);
+  const armed = S.pending === 's:' + s.id;
+  return `<li><span><span class="what">${DAY[s.day]}, ${sd(s.date)}</span><br><span class="muted small">${lifts.length ? `${lifts.length} exercises, ${n} sets` : 'Gym day, no sets logged'}</span></span>
+      <span class="rowacts">${lifts.length ? `<button class="link" data-act="editsess" data-id="${s.id}">Edit</button>` : ''}
       <button class="link${armed ? ' danger' : ''}" data-act="delsess" data-id="${s.id}">${armed ? 'Confirm delete' : 'Delete'}</button></span></li>`;
-  }).join('');
-  return `<h2 class="sec">Sessions</h2><ul class="hist">${rows}</ul>`;
 }
-
-function dkey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-
-// Trained days in a row since the last day without a session. Today only counts as rest once it's over.
-function daysSinceRest(trained) {
-  const d = new Date();
-  if (!trained.has(dkey(d))) d.setDate(d.getDate() - 1);
-  let count = 0;
-  while (trained.has(dkey(d))) { count++; d.setDate(d.getDate() - 1); }
-  return count;
+function sessionsView() {
+  if (S.edit) return editView();
+  const note = S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : '';
+  if (!S.sessions.length) return note + '<p class="muted pad">No sessions logged yet.</p>';
+  return `${note}<ul class="hist">${S.sessions.slice().reverse().map(sessionRow).join('')}</ul>`;
 }
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -253,7 +224,7 @@ function yearBlock(y, trained, legend) {
   const weeks = Math.ceil((lead + n) / 7);
   let cells = '<i class="hm-pad"></i>'.repeat(lead), count = 0;
   for (let i = 0; i < n; i++) {
-    const key = dkey(new Date(y, 0, 1 + i));
+    const key = dateKey(new Date(y, 0, 1 + i));
     if (trained.has(key)) {
       count++;
       cells += `<i class="hm-on${S.calDay === key ? ' hm-sel' : ''}" data-act="calday" data-v="${key}" title="${sd(key)}"></i>`;
@@ -272,7 +243,7 @@ function yearBlock(y, trained, legend) {
 }
 
 function calendarView() {
-  const trained = new Set(S.sessions.map(s => s.date));
+  const trained = trainedDates();
   const now = new Date().getFullYear();
   const first = S.sessions.length ? Math.min(now, Number(S.sessions[0].date.slice(0, 4))) : now;
   let years = '';
@@ -282,8 +253,8 @@ function calendarView() {
       <p class="muted">Gym day with no sets logged here.</p>` : `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <ul class="hist">${Object.keys(s.entries).map(id => `<li><span><span class="what">${esc(s.entries[id].name)}</span><br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
       <button class="link" data-act="caledit" data-id="${s.id}">Edit session</button>`).join('')
-    : '<p class="muted small" style="margin-top:14px">Tap a red square to see that session.</p>';
-  const since = daysSinceRest(trained);
+    : '<p class="muted small" style="margin-top:14px">Tap a filled square to see that session.</p>';
+  const since = daysSinceRest(trained, today());
   return `<div class="hm">
       <div class="hm-top"><h2>Gym days</h2><span class="hm-rest"><b>${since}</b>${since === 1 ? 'day' : 'days'} since rest</span></div>
       ${years}
@@ -291,12 +262,33 @@ function calendarView() {
     ${detail}`;
 }
 
-function go(tab) {
-  flushPlan(); S.tab = tab; S.msg = '';
-  if (location.hash !== '#' + tab) location.hash = tab;
-  render(); window.scrollTo(0, 0);
+export function showTab(tab) {
+  if (tab === S.tab) return;
+  flushPlan(); S.tab = tab; S.msg = ''; render();
 }
-export function showTab(tab) { if (tab !== S.tab) { flushPlan(); S.tab = tab; S.msg = ''; render(); } }
+
+/* ---------- Home ---------- */
+const hasDraft = () => Object.keys(S.draft).length > 0;
+const trainedDates = () => new Set(S.sessions.map(s => s.date));
+function rangeOf(exId) { const ex = findEx(exId); return ex ? repRange(ex.reps) : null; }
+
+// What the Home tab shows about lifting, or null until the data has loaded.
+export function homeData() {
+  if (!S.ready) return null;
+  const logged = S.sessions.filter(s => Object.keys(s.entries).length);
+  const last = logged[logged.length - 1];
+  const list = S.plan[S.day];
+  return {
+    day: DAY[S.day], exercises: list.length, sets: list.reduce((n, ex) => n + ex.sets, 0), started: hasDraft(),
+    sinceRest: daysSinceRest(trainedDates(), today()),
+    last: last ? { day: DAY[last.day], date: sd(last.date), result: compareSession(last, S.sessions, rangeOf) } : null
+  };
+}
+export function startWorkout() {
+  if (!hasDraft()) S.date = today();
+  S.msg = ''; render();
+  location.hash = 'train/log';
+}
 
 function planView() {
   const list = S.plan[S.day];
@@ -319,17 +311,17 @@ function planView() {
       </div></div>`;
   }).join('');
   return `${dayToggle()}
-    <p class="muted small" style="margin:12px 0 0">Renaming keeps an exercise’s history. Removing one keeps its past sessions in Progress. Start weight is used until you log the lift. When every set reaches the top of your target reps at one weight, the Log tab tells you to add the jump.</p>
+    <p class="muted small" style="margin:12px 0 0">Renaming keeps an exercise’s history. Removing one keeps its past sessions in Progress. Start weight is used until you log the lift. When every set reaches the top of your target reps at one weight, the Log page tells you to add the jump.</p>
     <div style="margin-top:10px">${rows}</div>
     <button class="ghost" data-act="add" style="margin-top:6px">Add exercise</button>`;
 }
 
 function render() {
   const app = document.getElementById('liftApp');
-  document.querySelectorAll('#lift .subtab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.v === S.tab)));
   if (!S.ready) return;
-  const views = { log: logView, progress: progressView, calendar: calendarView, plan: planView };
+  const views = { log: logView, charts: chartsView, calendar: calendarView, sessions: sessionsView, plan: planView };
   app.innerHTML = views[S.tab]();
+  document.dispatchEvent(new Event('datachange'));
 }
 
 /* ---------- actions ---------- */
@@ -351,19 +343,23 @@ function saveSession() {
     if (sets.length) { entries[ex.id] = { name: nameOf(ex), sets }; n += sets.length; }
   });
   if (!n) { S.msg = 'Enter weight and reps for at least one set.'; render(); return; }
-  S.review = { date: S.date, day: S.day, entries, n };
+  S.review = { id: 's-' + S.date + '-' + Date.now().toString(36), date: S.date, day: S.day, entries, n };
   S.msg = '';
   render(); window.scrollTo(0, 0);
 }
 
-function commitSession() {
-  const r = S.review;
-  const s = { id: 's-' + r.date + '-' + Date.now().toString(36), date: r.date, day: r.day, entries: r.entries };
+// The draft is cleared only after Firestore confirms the save.
+async function commitSession() {
+  const { n, ...s } = S.review;
+  S.saving = true; render();
+  try { await enqueue('session', () => store.saveSession(s)); }
+  catch { return; } // enqueue already put the error on screen; the review stays open to try again
+  finally { S.saving = false; render(); }
   S.sessions.push(s); S.sessions.sort(cmp);
-  S.plan[r.day].forEach(ex => { delete S.draft[ex.id]; });
-  enqueue(() => store.saveSession(clone(s)));
-  S.msg = `Saved ${r.n} ${r.n === 1 ? 'set' : 'sets'}.`;
-  S.day = r.day === 'A' ? 'P' : 'A';
+  S.plan[s.day].forEach(ex => { delete S.draft[ex.id]; });
+  S.msg = `Saved ${n} ${n === 1 ? 'set' : 'sets'}.`;
+  S.day = s.day === 'A' ? 'P' : 'A';
+  S.date = today();
   saveDraft();
   S.review = null;
   render(); window.scrollTo(0, 0);
@@ -377,8 +373,8 @@ function reviewView() {
     <p class="muted small" style="margin:4px 0 0">${sd(r.date)}, ${r.n} ${r.n === 1 ? 'set' : 'sets'}</p>
     <ul class="hist">${items}</ul>
     ${skipped.length ? `<p class="muted small">Not logged: ${skipped.join(', ')}.</p>` : ''}
-    <div class="savebar"><button class="primary" data-act="confirm">Confirm save</button>
-      <button class="link" data-act="back" style="display:block;margin:10px auto 0">Back to editing</button></div>`;
+    <div class="savebar"><button class="primary" data-act="confirm"${S.saving ? ' disabled' : ''}>${S.saving ? 'Saving…' : 'Confirm save'}</button>
+      <button class="link" data-act="back"${S.saving ? ' disabled' : ''}>Back to editing</button></div>`;
 }
 
 function startEdit(id) {
@@ -405,7 +401,7 @@ function saveEdit() {
   if (!n) { S.msg = 'A session needs at least one set. Use Delete to remove the whole session.'; render(); return; }
   const s = { id: S.edit.id, date: S.edit.date, day: S.edit.day, entries };
   S.sessions = S.sessions.map(x => x.id === s.id ? s : x).sort(cmp);
-  enqueue(() => store.saveSession(clone(s)));
+  enqueue(s.id, () => store.saveSession(clone(s))).catch(() => {}); // shown by enqueue
   S.edit = null; S.selIdx = null; S.msg = 'Session updated.';
   render(); window.scrollTo(0, 0);
 }
@@ -429,7 +425,7 @@ function editView() {
     ${S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : ''}
     ${blocks}
     <div class="savebar"><button class="primary" data-act="saveedit">Save changes</button>
-      <button class="link" data-act="canceledit" style="display:block;margin:10px auto 0">Cancel</button></div>`;
+      <button class="link" data-act="canceledit">Cancel</button></div>`;
 }
 
 function move(id, dir) {
@@ -462,8 +458,7 @@ function onAct(e) {
   if (!b) return;
   const act = b.dataset.act, v = b.dataset.v, id = b.dataset.id;
   if (S.pending && !(act === 'delsess' || act === 'delex')) S.pending = null;
-  if (act === 'tab') go(v);
-  else if (act === 'day') { S.day = v; S.msg = ''; saveDraft(); render(); }
+  if (act === 'day') { S.day = v; S.msg = ''; saveDraft(); render(); }
   else if (act === 'save') saveSession();
   else if (act === 'confirm') commitSession();
   else if (act === 'back') { S.review = null; render(); window.scrollTo(0, 0); }
@@ -473,7 +468,7 @@ function onAct(e) {
   else if (act === 'addset') { const sets = S.edit.entries[id].sets, l = sets[sets.length - 1]; sets.push(l && 'rl' in l ? { w: l.w, rl: '', rr: '' } : { w: l ? l.w : '', r: '' }); render(); }
   else if (act === 'metric') { S.metric = v; render(); }
   else if (act === 'calday') { S.calDay = S.calDay === v ? null : v; render(); }
-  else if (act === 'caledit') { go('progress'); startEdit(id); }
+  else if (act === 'caledit') { startEdit(id); location.hash = 'progress/sessions'; }
   else if (act === 'pt') { S.selIdx = +b.dataset.i; render(); }
   else if (act === 'swapday') {
     const other = S.day === 'A' ? 'P' : 'A';
@@ -499,7 +494,7 @@ function onAct(e) {
   else if (act === 'delsess') {
     if (S.pending === 's:' + id) {
       S.sessions = S.sessions.filter(x => x.id !== id); S.pending = null; S.selIdx = null;
-      enqueue(() => store.deleteSession(id));
+      enqueue(id, () => store.deleteSession(id)).catch(() => {}); // shown by enqueue
     } else S.pending = 's:' + id;
     render();
   }
@@ -514,17 +509,16 @@ document.getElementById('lift').addEventListener('keydown', e => {
   try {
     store = await openStore();
     const d = await store.load();
-    const p = d.plan;
-    S.plan = p && Array.isArray(p.A) && Array.isArray(p.P) ? p : seedPlan();
+    if (d.plan && !(Array.isArray(d.plan.A) && Array.isArray(d.plan.P))) throw new Error('your exercise plan has an unexpected shape.');
+    S.plan = d.plan || seedPlan();
     [...S.plan.A, ...S.plan.P].forEach(ex => { if (ex.inc == null) ex.inc = seedInc(ex.id); });
     S.sessions = d.sessions.sort(cmp);
     const last = S.sessions[S.sessions.length - 1];
     if (last) S.day = last.day === 'A' ? 'P' : 'A';
     restoreDraft();
     S.ready = true;
-    renderStatus(); render();
+    render();
   } catch (e) {
-    document.getElementById('liftApp').innerHTML = '<p class="pad">Could not load your data: ' + esc((e && e.message) || 'unknown error') + '</p>';
+    setStatus('lift-load', 'Could not load your lifts: ' + e.message);
   }
 })();
-render();
