@@ -1,5 +1,5 @@
 // The Log page: today's workout, its review step, and editing a past session with the same set rows.
-import { data, DAY, addSession, replaceSession, saveLibraryEntries, exInfo, findEx, rangeOf, nameOf, onLoaded, saveLocal, readLocal, today, sd, fmt, esc, setText, setsText } from './lift-data.js';
+import { data, DAY, addSession, replaceSession, saveLibraryEntries, exInfo, findEx, rangeOf, nameOf, exLink, onLoaded, saveLocal, readLocal, today, sd, fmt, esc, setText, setsText } from './lift-data.js';
 import { compareSession, compareSet, daysSinceRest, isUni, lastEntry, lastNote, lastSameDay, moveUp, netProgression, prFlags, sessionPrs, setsBefore, totalVolume, workingSets, workoutSeconds } from './stats.js';
 import { pickExercise } from './picker.js';
 import { startRest, stopRest, keepAwake } from './rest.js';
@@ -132,7 +132,7 @@ function card(item, index, items) {
   const note = lastNote(data.sessions, item.id, date), marks = rowMarks(item);
   const head = ['', 'Weight', ...(info.uni ? ['Left', 'Right'] : ['Reps']), 'RIR', ''].map(t => `<span>${t}</span>`).join('');
   return `<section class="ex" data-id="${esc(item.id)}">
-    <div class="ex-head"><h2>${esc(nameOf(info))}</h2>${editing ? '' : `<span class="ex-tools">
+    <div class="ex-head"><h2>${exLink(item.id, nameOf(info))}</h2>${editing ? '' : `<span class="ex-tools">
       <button data-act="swap">Swap</button>
       <button data-act="up" aria-label="Move ${esc(nameOf(info))} up"${index ? '' : ' disabled'}>↑</button>
       <button data-act="down" aria-label="Move ${esc(nameOf(info))} down"${index < items.length - 1 ? '' : ' disabled'}>↓</button></span>`}</div>
@@ -183,9 +183,9 @@ function reviewPage() {
       ${stat('PRs', prs.length ? `<i class="pr-num">${prs.length}</i>` : '0')}
       ${s.durationSec == null ? '' : stat('Time', clock(s.durationSec))}
     </div>
-    ${prs.length ? `<h2 class="sec">New PRs</h2><ul class="hist">${prs.map(p => `<li><span><span class="what">${esc(p.name)}</span><br><span class="muted">${setText(p.set)}. ${prText(p.flags)}</span></span><span class="pr">PR</span></li>`).join('')}</ul>` : ''}
+    ${prs.length ? `<h2 class="sec">New PRs</h2><ul class="hist">${prs.map(p => `<li><span>${exLink(p.exId, p.name)}<br><span class="muted">${setText(p.set)}. ${prText(p.flags)}</span></span><span class="pr">PR</span></li>`).join('')}</ul>` : ''}
     <h2 class="sec">Sets</h2>
-    <ul class="hist">${items.filter(x => s.entries[x.id]).map(x => `<li><span><span class="what">${esc(s.entries[x.id].name)}</span><br><span class="muted">${setsText(s.entries[x.id].sets)}</span></span></li>`).join('')}</ul>
+    <ul class="hist">${items.filter(x => s.entries[x.id]).map(x => `<li><span>${exLink(x.id, s.entries[x.id].name)}<br><span class="muted">${setsText(s.entries[x.id].sets)}</span></span></li>`).join('')}</ul>
     ${skipped.length ? `<p class="muted small">Skipped: ${skipped.join(', ')}.</p>` : ''}
     <div class="savebar"><button class="primary" data-act="confirm"${T.saving ? ' disabled' : ''}>${T.saving ? 'Saving…' : 'Confirm save'}</button>
       <button class="link" data-act="back"${T.saving ? ' disabled' : ''}>Back to editing</button></div>`;

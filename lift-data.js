@@ -21,6 +21,8 @@ export const nameOf = ex => ex.name.trim() || 'Untitled';
 export const setText = s => (s.type === 'warmup' ? 'W ' : '') + fmt(s.w) + '×' + (isUni(s) ? s.rl + 'L/' + s.rr + 'R' : s.r)
   + (s.type === 'failed' ? ' F' : '') + (s.rir != null ? ` (${fmt(s.rir)} RIR)` : '');
 export const setsText = sets => sets.map(setText).join(', ');
+export const exHref = id => `#progress/exercise/${encodeURIComponent(id)}`;
+export const exLink = (id, name) => `<a class="exlink" href="${exHref(id)}">${esc(name)}</a>`;
 const clone = o => JSON.parse(JSON.stringify(o));
 const cmp = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1;
 function seedPlan() {
@@ -101,8 +103,10 @@ async function load() {
   data.plan = docs.plan || seedPlan();
   [...data.plan.A, ...data.plan.P].forEach(ex => { if (ex.inc == null) ex.inc = seedInc(ex.id); });
   data.sessions = Object.entries(docs).filter(([id]) => id.startsWith('s-')).map(([id, s]) => ({ id, ...s })).sort(cmp);
-  if (docs.library) data.library = docs.library.exercises;
-  else saveLibraryEntries(buildLibrary(data.plan, data.sessions));
+  data.library = docs.library ? docs.library.exercises : {};
+  // Builds the library the first time, and later adds any exercise it is missing.
+  const missing = Object.entries(buildLibrary(data.plan, data.sessions)).filter(([id]) => !data.library[id]);
+  if (missing.length) saveLibraryEntries(Object.fromEntries(missing));
   data.ready = true;
 }
 // Runs a page's setup once the data is here.

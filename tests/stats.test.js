@@ -165,3 +165,32 @@ test('last note comes from the last session with the exercise', () => {
   assert.equal(st.lastNote(list, 'a', '2026-01-01'), '');
   assert.equal(st.lastNote([...list, ses('2026-01-03', [{ w: 1, r: 1 }])], 'a', '2026-01-05'), '');
 });
+
+test('set results line up with the earlier session', () => {
+  const prev = ses('2026-01-01', [{ w: 100, r: 8 }, { w: 100, r: 8 }]);
+  const now = ses('2026-01-05', [{ w: 50, r: 9, type: 'warmup' }, { w: 100, r: 9 }, { w: 100, r: 7 }, { w: 100, r: 7 }]);
+  assert.deepEqual(st.setResults(now, [prev, now], 'a', range), [null, 'up', 'down', null]);
+});
+
+test('best weight at each rep count', () => {
+  const list = [ses('2026-01-01', [{ w: 200, r: 8, type: 'warmup' }, { w: 100, r: 8 }, { w: 110, r: 5 }]), { date: '2026-01-02', day: 'A', entries: {} }, ses('2026-01-03', [{ w: 100, r: 8 }, { w: 30, rl: 9, rr: 5 }, { w: 105, r: 8 }])];
+  assert.deepEqual(st.bestByReps(list, 'a').map(b => [b.reps, b.set.w, b.date]), [[5, 110, '2026-01-01'], [8, 105, '2026-01-03']]);
+  assert.deepEqual(st.bestByReps(list, 'none'), []);
+});
+
+test('weeks start on Monday', () => {
+  assert.equal(st.weekStart('2026-12-21'), '2026-12-21');
+  assert.equal(st.weekStart('2026-12-27'), '2026-12-21');
+  assert.equal(st.weekStart('2026-12-28'), '2026-12-28');
+  assert.equal(st.weekStart('2027-01-01'), '2026-12-28');
+});
+
+test('weekly muscle sets: full for primary, half for secondary, no warm-ups', () => {
+  const lib = { press: { primary: ['Chest'], secondary: ['Triceps'] }, push: { primary: ['Triceps'], secondary: [] }, none: { primary: [], secondary: [] } };
+  const s = (date, entries) => ({ date, day: 'A', entries: Object.fromEntries(Object.entries(entries).map(([k, sets]) => [k, { name: k, sets }])) });
+  const x = { w: 1, r: 1 };
+  const list = [s('2026-12-20', { press: [x, x] }), s('2026-12-21', { press: [{ ...x, type: 'warmup' }, x, x, { ...x, type: 'failed' }], push: [x] }), s('2026-12-22', {}), s('2026-12-27', { press: [x], none: [x] }), s('2026-12-28', { press: [x] })];
+  assert.deepEqual(st.muscleSets(list, lib, '2026-12-21'), { Chest: 4, Triceps: 3 });
+  assert.deepEqual(st.muscleSets(list, lib, '2026-12-14'), { Chest: 2, Triceps: 1 });
+  assert.deepEqual(st.muscleSets(list, lib, '2026-11-02'), {});
+});

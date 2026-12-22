@@ -3,6 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
+import { dateKey, shiftKey, weekStart } from '../stats.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const ROOT = new URL('../', import.meta.url), shots = process.argv[2];
@@ -15,7 +16,7 @@ const server = http.createServer(async (req, res) => {
 }).listen(0);
 const base = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch();
-const PAGES = ['home', 'train/log', 'train/plan', 'food/today', 'food/history', 'progress/charts', 'progress/weight', 'progress/calendar', 'progress/sessions'];
+const PAGES = ['home', 'train/log', 'train/plan', 'food/today', 'food/history', 'progress/charts', 'progress/exercise/leg-press', 'progress/exercise/sa-lat-raise', 'progress/muscles', 'progress/muscles/Quads', 'progress/weight', 'progress/calendar', 'progress/sessions'];
 
 async function open(width) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, acceptDownloads: true });
@@ -47,7 +48,7 @@ function check(name, fn) {
   checks.push(fn().then(() => console.log('ok    ' + name), e => { process.exitCode = 1; console.log(`FAIL  ${name}\n${e.stack}`); }));
 }
 
-for (const width of [390, 1280]) check(`every page fits at ${width}px`, async () => {
+for (const width of [360, 390, 1280]) check(`every page fits at ${width}px`, async () => {
   const page = await open(width);
   for (const hash of PAGES) {
     await go(page, hash);
@@ -274,6 +275,88 @@ check('editing a session keeps RIR, set types, notes and time', async () => {
   assert.equal(s.durationSec, 3000); assert.deepEqual(s.notes, { 'leg-press': 'Seat 4', skipped: 'Machine broken' });
   await page.goBack(); await page.waitForTimeout(80);
   assert.equal(await page.isVisible('#lift .hist'), true, 'going back to a closed edit shows Sessions');
+  assert.deepEqual(page.problems, []);
+});
+
+check('exercise page: chart, PRs, ranges, best weights, history', async () => {
+  const page = await open(390);
+  await go(page, 'train/log');
+  await page.click('#workout .ex h2 a');
+  await page.waitForSelector('#exChart svg');
+  assert.match(await page.evaluate(() => location.hash), /^#progress\/exercise\/lat-pulldown$/);
+  assert.equal(await page.textContent('#subnav [aria-pressed=true]'), 'Lifts');
+  await go(page, 'progress/exercise/leg-press');
+  // The Lifts list and the chart agree on the stronger side.
+  await go(page, 'progress/charts');
+  assert.match(await page.textContent('#lift a[href$="sa-lat-raise"]'), /38/);
+  await go(page, 'progress/exercise/leg-press');
+  // 8 anterior sessions, 6 days apart: the newest is yesterday.
+  const dots = () => page.locator('#exChart .pt').count();
+  assert.equal(await dots(), 8);
+  await page.click('[data-act=range][data-v="4W"]');
+  assert.equal(await dots(), 5);
+  assert.ok(await page.locator('#exChart .pr-pt').count() > 0);
+  await page.click('[data-act=metric][data-v=top]');
+  assert.match(await page.textContent('#exPicked'), /Top weight: 260 lb/);
+  await page.locator('#exChart svg').focus();
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  assert.match(await page.textContent('#exPicked'), /Top weight: 240 lb/);
+  const best = await page.locator('.best tbody tr').evaluateAll(l => l.map(r => [r.cells[0].textContent, r.cells[1].textContent]));
+  assert.deepEqual(best, [['5', '260 lb'], ['6', '260 lb'], ['7', '260 lb'], ['8', '240 lb']]);
+  assert.equal(await page.locator('#exercise .hist li').count(), 8);
+  assert.ok(await page.locator('#exercise .hist .up').count() > 0 && await page.locator('#exercise .hist .down').count() > 0);
+  await go(page, 'progress/exercise/sa-lat-raise');
+  await page.click('[data-act=metric][data-v=vol]');
+  assert.equal(await page.locator('#exChart .ln').count(), 2);
+  await go(page, 'progress/exercise/nope');
+  assert.match(await page.textContent('#exercise'), /not in your library/);
+  assert.deepEqual(page.problems, []);
+});
+
+check('muscles page: weekly counts, weeks, assign, edit', async () => {
+  const page = await open(390);
+  await go(page, 'progress/muscles');
+  await page.click('[data-week="-7"]');
+  // Every whole week of made-up data has 2 sets per exercise in each session.
+  const saved = await db(page), lib = saved['docs/library'].exercises, monday = weekStart(shiftKey(dateKey(new Date()), -7));
+  const inWeek = Object.values(saved).filter(d => d.entries && d.day && d.date >= monday && d.date < shiftKey(monday, 7));
+  const want = m => inWeek.flatMap(d => Object.keys(d.entries)).reduce((n, id) => n + (lib[id].primary.includes(m) ? 2 : lib[id].secondary.includes(m) ? 1 : 0), 0);
+  const got = m => page.locator('#muscles .hist li', { has: page.locator(`a:text-is("${m}")`) }).locator('b').textContent();
+  for (const m of ['Quads', 'Glutes', 'Lats', 'Triceps', 'Calves']) assert.equal(Number(await got(m)), want(m), m);
+  assert.match(await page.textContent('#muscles'), /Assign muscles[^]*Retired lift/);
+  await shot(page, '390-muscles-last-week');
+  await page.click('#muscles a:text-is("Retired lift")');
+  await page.click('.chips [data-v=Chest]'); await page.click('.chips [data-v=Biceps]'); await page.click('.chips [data-v=Biceps]');
+  await page.waitForTimeout(80);
+  await shot(page, '390-assign');
+  const after = (await db(page))['docs/library'].exercises;
+  assert.deepEqual([after['old-lift'].primary, after['old-lift'].secondary], [['Chest'], ['Biceps']]);
+  assert.deepEqual(after['leg-press'], lib['leg-press']);
+  await go(page, 'progress/muscles');
+  assert.ok(!(await page.textContent('#muscles')).includes('Assign muscles'));
+  await page.locator('.bodymap a[aria-label^="Quads"] ellipse').first().click();
+  await page.waitForSelector('.bars');
+  assert.equal(await page.locator('.bars > div').count(), 8);
+  assert.match(await page.textContent('#muscles .hist'), /Leg press/);
+  assert.deepEqual(page.problems, []);
+});
+
+check('opening an exercise keeps the workout and the session edit', async () => {
+  const page = await open(390);
+  await startAnterior(page);
+  await setBox(page, 'leg-press', 0, 'r').fill('9');
+  await page.click('.ex[data-id="leg-press"] h2 a');
+  await page.click('.navbtn[data-tab=train]');
+  assert.equal(await setBox(page, 'leg-press', 0, 'r').inputValue(), '9');
+  await go(page, 'progress/sessions');
+  await page.locator('[data-act=editsess]').first().click();
+  await page.waitForSelector('#workout .ex');
+  const id = await page.locator('#workout .ex').first().getAttribute('data-id');
+  await setBox(page, id, 0, 'w').fill('77');
+  await page.locator('#workout .ex h2 a').first().click();
+  await page.waitForSelector('#exercise h2');
+  await page.goBack();
+  assert.equal(await setBox(page, id, 0, 'w').inputValue(), '77');
   assert.deepEqual(page.problems, []);
 });
 

@@ -57,17 +57,18 @@ export function compareSet(set, prev, range) {
   return Math.abs(diff) < 1e-9 ? 'match' : diff > 0 ? 'up' : 'down';
 }
 
-// Counts of working sets against each exercise's previous session. rangeOf(exId) gives the target range or null.
+// For each set of an exercise in a session: 'up', 'match', 'down', or null for warm-ups and sets with nothing to match.
+export function setResults(session, sessions, exId, range) {
+  const prev = lastEntry(sessions, exId, session.date), before = prev ? workingSets(prev.sets) : [];
+  let n = 0;
+  return session.entries[exId].sets.map(set => set.type === 'warmup' ? null : compareSet(set, before[n++], range));
+}
+
+// Counts of those results over a whole session. rangeOf(exId) gives the target range or null.
 export function compareSession(session, sessions, rangeOf) {
   const out = { up: 0, match: 0, down: 0 };
-  for (const [exId, entry] of Object.entries(session.entries)) {
-    const prev = lastEntry(sessions, exId, session.date);
-    if (!prev) continue;
-    const before = workingSets(prev.sets);
-    workingSets(entry.sets).forEach((set, i) => {
-      const result = compareSet(set, before[i], rangeOf(exId));
-      if (result) out[result]++;
-    });
+  for (const exId of Object.keys(session.entries)) {
+    for (const result of setResults(session, sessions, exId, rangeOf(exId))) if (result) out[result]++;
   }
   return out;
 }
@@ -121,9 +122,9 @@ export const totalVolume = session => Object.values(session.entries)
 export const lastSameDay = (session, sessions) => sessions.filter(s =>
   s.day === session.day && s.date < session.date && Object.keys(s.entries).length).pop() || null;
 
-// Every PR in a session: [{ name, set, flags }].
+// Every PR in a session: [{ exId, name, set, flags }].
 export const sessionPrs = (session, sessions) => Object.entries(session.entries).flatMap(([exId, { name, sets }]) =>
-  prFlags(sets, setsBefore(sessions, exId, session.date)).map((flags, i) => ({ name, set: sets[i], flags })).filter(p => p.flags));
+  prFlags(sets, setsBefore(sessions, exId, session.date)).map((flags, i) => ({ exId, name, set: sets[i], flags })).filter(p => p.flags));
 
 // Seconds from the first checked set to Finish. Null for a workout logged for another day or left open for hours,
 // where the clock says nothing about the workout.
@@ -137,6 +138,39 @@ export function workoutSeconds(startedAt, finishedAt, date) {
 export function lastNote(sessions, exId, before) {
   const last = sessions.filter(s => s.date < before && (s.entries[exId] || s.notes?.[exId])).pop();
   return last?.notes?.[exId] ?? '';
+}
+
+/* ---------- one exercise ---------- */
+// Heaviest set at each rep count done: [{ reps, set, date }], fewest reps first. The earliest wins a tie.
+export function bestByReps(sessions, exId) {
+  const best = new Map();
+  for (const { date, entries } of sessions) for (const set of workingSets(entries[exId]?.sets ?? [])) {
+    const reps = lowReps(set);
+    if (reps && !(best.get(reps)?.set.w >= set.w)) best.set(reps, { reps, set, date });
+  }
+  return [...best.values()].sort((a, b) => a.reps - b.reps);
+}
+
+/* ---------- muscles ---------- */
+export function weekStart(key) { return shiftKey(key, -((parseKey(key).getDay() + 6) % 7)); } // Monday
+
+// Working sets per exercise in the week starting on a Monday: { [exId]: count }.
+export function weekSets(sessions, monday) {
+  const end = shiftKey(monday, 7), out = {};
+  for (const { date, entries } of sessions) if (date >= monday && date < end) {
+    for (const [exId, { sets }] of Object.entries(entries)) out[exId] = (out[exId] || 0) + workingSets(sets).length;
+  }
+  return out;
+}
+export const PRIMARY = 1, SECONDARY = 0.5;
+// The same week per muscle: { [muscle]: sets }. A set counts in full for primary muscles and half for secondary ones.
+export function muscleSets(sessions, library, monday) {
+  const out = {};
+  for (const [exId, n] of Object.entries(weekSets(sessions, monday))) {
+    for (const m of library[exId].primary) out[m] = (out[m] || 0) + n * PRIMARY;
+    for (const m of library[exId].secondary) out[m] = (out[m] || 0) + n * SECONDARY;
+  }
+  return out;
 }
 
 /* ---------- calendar and body weight ---------- */

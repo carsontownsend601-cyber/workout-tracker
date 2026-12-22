@@ -1,87 +1,32 @@
-// Exercises, lift charts, calendar and past sessions. Logging and editing sets live in workout.js.
-import { data, DAY, deleteSession, findEx, flushPlan, nameOf, onLoaded, schedulePlanSave, today, sd, fmt, esc, setsText } from './lift-data.js';
-import { bestE1rm, dateKey, daysSinceRest, isUni, topWeight, volume, workingSets } from './stats.js';
+// The Exercises editor, the list of lifts, the calendar and past sessions. Logging and editing sets live in workout.js.
+import { data, DAY, deleteSession, exHref, exInfo, exLink, findEx, flushPlan, nameOf, onLoaded, schedulePlanSave, today, sd, fmt, esc, setsText } from './lift-data.js';
+import { bestE1rm, dateKey, daysSinceRest, lastEntry, workingSets } from './stats.js';
 import { startEdit } from './workout.js';
 import { DEFAULT_REPS, DEFAULT_INC } from './library.js';
 
-const METRICS = {
-  top: { label: 'Top weight', long: 'Heaviest set' },
-  e1rm: { label: 'Est. 1RM', long: 'Estimated 1RM' },
-  vol: { label: 'Volume', long: 'Volume (weight × reps)' }
-};
+const S = { tab: 'charts', day: 'A', pending: null, calDay: null };
 
-const S = { tab: 'charts', day: 'A', metric: 'top', exId: null, selIdx: null, pending: null, calDay: null };
-
-/* ---------- data helpers ---------- */
-function metricVal(sets, side) {
-  if (S.metric === 'top') return topWeight(sets);
-  if (S.metric === 'e1rm') return Math.round(bestE1rm(sets, side) * 10) / 10;
-  return volume(sets, side);
-}
+/* ---------- lifts ---------- */
+// Every exercise with working sets: today's plan first, then the rest by name.
 function loggedExercises() {
-  const names = {};
-  data.sessions.forEach(s => { for (const id in s.entries) names[id] = s.entries[id].name; });
-  const out = [];
-  [...data.plan.A, ...data.plan.P].forEach(e => { if (names[e.id]) { out.push({ id: e.id, name: nameOf(e) }); delete names[e.id]; } });
-  Object.keys(names).forEach(id => out.push({ id, name: names[id] }));
-  return out;
+  const ids = new Set(data.sessions.flatMap(s => Object.keys(s.entries).filter(id => workingSets(s.entries[id].sets).length)));
+  const plan = [...data.plan.A, ...data.plan.P].map(ex => ex.id).filter(id => ids.delete(id));
+  return [...plan, ...[...ids].sort((a, b) => nameOf(exInfo(a)).localeCompare(nameOf(exInfo(b))))];
 }
+function liftRow(id) {
+  const sets = data.sessions.flatMap(s => s.entries[id]?.sets ?? []), best = Math.max(bestE1rm(sets, 'L'), bestE1rm(sets, 'R')); // the stronger side
+  return `<li><a class="exlink row-link" href="${exHref(id)}"><span>${esc(nameOf(exInfo(id)))}<br><span class="muted small">Last ${sd(lastEntry(data.sessions, id).date)}</span></span>
+    <span class="setcount"><b>${fmt(Math.round(best))}</b><span class="muted small">best 1RM</span></span></a></li>`;
+}
+function liftsView() {
+  const list = loggedExercises();
+  return list.length ? `<ul class="hist">${list.map(liftRow).join('')}</ul>`
+    : '<p class="muted pad">No sessions logged yet. Save one under Train and your lifts show up here.</p>';
+}
+
 /* ---------- views ---------- */
 function dayToggle() {
   return `<div class="seg" role="group" aria-label="Training day">${['A', 'P'].map(d => `<button data-act="day" data-v="${d}" aria-pressed="${S.day === d}">${DAY[d]}</button>`).join('')}</div>`;
-}
-
-function ticks(min, max) {
-  const span = max - min, raw = span / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
-  const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
-  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step, out = [];
-  for (let v = lo; v <= hi + step / 2; v += step) out.push(Math.round(v * 1000) / 1000);
-  return out;
-}
-
-function chartSvg(pts, sel) {
-  const W = 640, H = 300, L = 56, R = 20, T = 18, B = 36, pw = W - L - R, ph = H - T - B;
-  const vals = pts.flatMap(p => p.vs);
-  const mn = Math.min(...vals), mx = Math.max(...vals);
-  const pad = (mx - mn) * 0.12 || Math.max(mx * 0.05, 2);
-  const tk = ticks(mn - pad, mx + pad), lo = tk[0], hi = tk[tk.length - 1];
-  const X = i => pts.length === 1 ? L + pw / 2 : L + i * pw / (pts.length - 1);
-  const Y = v => T + ph - (v - lo) / (hi - lo) * ph;
-  const grid = tk.map(v => `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="ax" x="${L - 8}" y="${(Y(v) + 7).toFixed(1)}" text-anchor="end">${fmt(v)}</text>`).join('');
-  const paths = pts[0].vs.map((_, k) => `<path class="ln${k ? ' ln2' : ''}" d="${pts.map((p, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p.vs[k]).toFixed(1)).join(' ')}"/>`).join('');
-  const n = pts.length;
-  const xi = [...new Set(n <= 4 ? pts.map((_, i) => i) : [0, Math.round((n - 1) / 3), Math.round(2 * (n - 1) / 3), n - 1])];
-  const xl = xi.map(i => `<text class="ax" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="${i && i === n - 1 ? 'end' : 'middle'}">${sd(pts[i].date)}</text>`).join('');
-  const dots = pts.map((p, i) => p.vs.map((v, k) => `<circle class="${i === sel ? 'sel' : 'pt'}${k ? '2' : ''}" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === sel ? 8 : 5}"/>`).join('')).join('');
-  const hits = pts.map((p, i) => `<circle class="hit" tabindex="0" role="button" aria-label="${sd(p.date)}: ${fmt(p.v)} pounds" data-act="pt" data-i="${i}" cx="${X(i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="20"/>`).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart">${grid}${paths}${dots}${xl}${hits}</svg>`;
-}
-
-function chartsView() {
-  const list = loggedExercises();
-  if (!list.length) {
-    return `<p class="muted pad">No sessions logged yet. Save one under Train and your lifts chart here.</p>`;
-  }
-  if (!list.some(e => e.id === S.exId)) { S.exId = list[0].id; S.selIdx = null; }
-  const sess = data.sessions.filter(s => s.entries[S.exId] && workingSets(s.entries[S.exId].sets).length);
-  const two = S.metric !== 'top' && sess.some(s => s.entries[S.exId].sets.some(isUni));
-  const sides = two ? ['L', 'R'] : [null];
-  const pts = sess.map(s => { const sets = s.entries[S.exId].sets, vs = sides.map(x => metricVal(sets, x)); return { date: s.date, sets, vs, v: Math.max(...vs) }; });
-  const sel = S.selIdx !== null && S.selIdx < pts.length ? S.selIdx : pts.length - 1;
-  const sum = sides.map((side, k) => {
-    const vals = pts.map(p => p.vs[k]), f = vals[0], l = vals[vals.length - 1], best = Math.max(...vals);
-    const lab = side ? (side === 'L' ? 'Left: ' : 'Right: ') : '';
-    if (vals.length === 1) return `${lab}Logged once: ${fmt(l)} lb.`;
-    const diff = l - f, pct = f ? Math.abs(diff / f * 100).toFixed(1) : '0.0';
-    return `${lab}Latest ${fmt(l)} lb, ${diff >= 0 ? 'up' : 'down'} ${fmt(Math.abs(diff))} lb (${pct}%) since ${sd(pts[0].date)}. Best ${fmt(best)} lb.`;
-  }).join('<br>');
-  const p = pts[sel];
-  return `<label class="field" style="margin-top:0"><span>Exercise</span>
-      <select id="exsel">${list.map(e => `<option value="${e.id}"${e.id === S.exId ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
-    <div class="seg three" role="group" aria-label="Metric" style="margin-top:12px">${Object.keys(METRICS).map(k => `<button data-act="metric" data-v="${k}" aria-pressed="${S.metric === k}">${METRICS[k].label}</button>`).join('')}</div>
-    <div class="panel">${chartSvg(pts, sel)}${two ? '<div class="clegend"><span><i class="solid"></i>Left</span><span><i class="dash"></i>Right</span></div>' : ''}</div>
-    <p class="sumline">${sum}</p>
-    <p class="detail"><b>${sd(p.date)}</b> ${setsText(p.sets)}. ${METRICS[S.metric].long}: ${two ? `left ${fmt(p.vs[0])} lb, right ${fmt(p.vs[1])} lb` : fmt(p.v) + ' lb'}.</p>`;
 }
 
 function sessionRow(s) {
@@ -131,7 +76,7 @@ function calendarView() {
   const sel = S.calDay ? data.sessions.filter(s => s.date === S.calDay) : [];
   const detail = sel.length ? sel.map(s => !Object.keys(s.entries).length ? `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <p class="muted">Gym day with no sets logged here.</p>` : `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
-      <ul class="hist">${Object.keys(s.entries).map(id => `<li><span><span class="what">${esc(s.entries[id].name)}</span><br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
+      <ul class="hist">${Object.keys(s.entries).map(id => `<li><span>${exLink(id, s.entries[id].name)}<br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
       <button class="link" data-act="caledit" data-id="${s.id}">Edit session</button>`).join('')
     : '<p class="muted small" style="margin-top:14px">Tap a filled square to see that session.</p>';
   const since = daysSinceRest(trained, today());
@@ -162,6 +107,7 @@ function planView() {
       </div>
       <label class="chk"><input type="checkbox" data-f="uni" data-ex="${ex.id}"${ex.uni ? ' checked' : ''}> Unilateral: log left and right reps</label>
       <div class="acts">
+        <a class="link" href="${exHref(ex.id)}">History and muscles</a>
         <button class="link" data-act="up" data-id="${ex.id}"${i === 0 ? ' disabled' : ''}>Move up</button>
         <button class="link" data-act="down" data-id="${ex.id}"${i === list.length - 1 ? ' disabled' : ''}>Move down</button>
         <button class="link" data-act="swapday" data-id="${ex.id}">Move to ${DAY[S.day === 'A' ? 'P' : 'A']}</button>
@@ -177,7 +123,7 @@ function planView() {
 function render() {
   const app = document.getElementById('liftApp');
   if (!data.ready) return;
-  const views = { charts: chartsView, calendar: calendarView, sessions: sessionsView, plan: planView };
+  const views = { charts: liftsView, calendar: calendarView, sessions: sessionsView, plan: planView };
   app.innerHTML = views[S.tab]();
   document.dispatchEvent(new Event('datachange'));
 }
@@ -202,7 +148,6 @@ document.getElementById('liftApp').addEventListener('input', e => {
     else ex[f] = t.value;
     schedulePlanSave(); return;
   }
-  if (t.id === 'exsel') { S.exId = t.value; S.selIdx = null; render(); }
 });
 
 function onAct(e) {
@@ -212,9 +157,7 @@ function onAct(e) {
   if (S.pending && !(act === 'delsess' || act === 'delex')) S.pending = null;
   if (act === 'day') { S.day = v; render(); }
   else if (act === 'editsess' || act === 'caledit') startEdit(id);
-  else if (act === 'metric') { S.metric = v; render(); }
   else if (act === 'calday') { S.calDay = S.calDay === v ? null : v; render(); }
-  else if (act === 'pt') { S.selIdx = +b.dataset.i; render(); }
   else if (act === 'swapday') {
     const other = S.day === 'A' ? 'P' : 'A';
     const ex = data.plan[S.day].find(x => x.id === id);
@@ -238,15 +181,12 @@ function onAct(e) {
   }
   else if (act === 'delsess') {
     if (S.pending === 's:' + id) {
-      S.pending = null; S.selIdx = null;
+      S.pending = null;
       deleteSession(id).then(render, () => {}); // a failed delete shows its own error
     } else S.pending = 's:' + id;
     render();
   }
 }
 document.getElementById('lift').addEventListener('click', onAct);
-document.getElementById('lift').addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.hit')) { e.preventDefault(); onAct(e); }
-});
 
 onLoaded(render);
