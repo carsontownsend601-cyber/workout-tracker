@@ -4,21 +4,23 @@ import { openFoodForm } from './foodform.js';
 import { macroLine, openBuilder } from './meals.js';
 import { fmt, MEALS, mealServing, METRICS, missingMacros, recentFoods, foodFromOff } from './nutrition.js';
 import { osu, osuDayIndex, osuItem, osuLoaded, osuLocations } from './osu.js';
-import { findProduct, scan, stopScan } from './scanner.js';
+import { findProduct, searchUsda } from './lookup.js';
+import { scan, stopScan } from './scanner.js';
 import { parseKey } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const sheet = $('addSheet'), amount = $('amountForm').elements;
 const RECENT = 30;
 // meal: the last meal picked since the sheet opened. pick: the row on the amount screen.
-const S = { date: null, tab: 'recent', meal: null, rows: [], pick: null };
+// usda: { groups, message } while USDA results replace the tab's list.
+const S = { date: null, tab: 'recent', meal: null, rows: [], pick: null, usda: null };
 
 function show(view) {
   if (view !== 'scan') stopScan();
   sheet.querySelectorAll('[data-view]').forEach(v => { v.hidden = v.dataset.view !== view; });
 }
 export function openAddFood(date) {
-  Object.assign(S, { date, meal: null });
+  Object.assign(S, { date, meal: null, usda: null });
   $('foodSearch').value = '';
   showList();
   sheet.classList.add('open');
@@ -53,16 +55,39 @@ function osuGroups() {
 
 const rowHtml = (row, i) => `<button type="button" class="foodrow" data-row="${i}"><span>${esc(row.item.name)}${row.item.est ? ' <span class="est" title="Not listed on Nutrislice; estimated for a typical build">est.</span>' : ''}
   <span class="meta">${macroLine(row.item)}${row.item.serving ? ` · ${esc(row.item.serving)}` : ''}</span></span></button>`;
+function tabGroups(q) {
+  return TABS[S.tab].groups().map(([title, rows]) => [title, rows.filter(r => r.item.name.toLowerCase().includes(q.toLowerCase()))]);
+}
+function emptyText(q) {
+  if (S.usda) return S.usda.message;
+  return S.tab === 'osu' && $('osuLoc').value === '' ? 'Pick where you are eating.' : q ? 'No match here.' : TABS[S.tab].empty;
+}
 function drawList() {
-  const q = $('foodSearch').value.trim().toLowerCase(), all = TABS[S.tab].groups();
-  const groups = all.map(([title, rows]) => [title, rows.filter(r => r.item.name.toLowerCase().includes(q))]).filter(([, rows]) => rows.length);
+  const q = $('foodSearch').value.trim(), groups = (S.usda ? S.usda.groups : tabGroups(q)).filter(([, rows]) => rows.length);
   S.rows = groups.flatMap(([, rows]) => rows);
   let i = 0;
-  $('foodList').innerHTML = groups.map(([title, rows]) => (title ? `<h3>${esc(title)}</h3>` : '') + rows.map(r => rowHtml(r, i++)).join('')).join('')
-    || `<p class="empty">${S.tab === 'osu' && $('osuLoc').value === '' ? 'Pick where you are eating.' : q ? 'No match here.' : TABS[S.tab].empty}</p>`;
-  $('osuControls').hidden = S.tab !== 'osu';
-  $('newMeal').hidden = S.tab !== 'meals';
-  $('addTabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === S.tab));
+  $('foodList').innerHTML = (groups.map(([title, rows]) => (title ? `<h3>${esc(title)}</h3>` : '') + rows.map(r => rowHtml(r, i++)).join('')).join('') || `<p class="empty">${esc(emptyText(q))}</p>`)
+    + (S.usda?.needsKey ? '<button type="button" data-settings>Open Settings</button>' : '')
+    + (q && !S.usda ? `<button type="submit" form="foodSearchForm">Search USDA for "${esc(q)}"</button>` : '');
+  $('osuControls').hidden = S.tab !== 'osu' || !!S.usda;
+  $('newMeal').hidden = S.tab !== 'meals' || !!S.usda;
+  $('addTabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', !S.usda && b.dataset.tab === S.tab));
+}
+
+/* ---------- USDA search ---------- */
+async function runSearch(e) {
+  e.preventDefault();
+  const query = $('foodSearch').value.trim(), key = state.settings.usdaKey;
+  if (!query) return;
+  const mine = S.usda = key ? { groups: [], message: 'Searching USDA…' } : { groups: [], message: 'Food search needs a free USDA key. Paste yours in Settings.', needsKey: true };
+  drawList();
+  if (!key) return;
+  try {
+    const { basic, packaged } = await searchUsda(query, key), rows = list => list.map(item => ({ item, kind: 'found' }));
+    mine.groups = [['USDA basic foods', rows(basic)], ['USDA packaged foods', rows(packaged)]];
+    mine.message = `USDA has no match for "${query}".`;
+  } catch (err) { mine.message = 'Search failed: ' + err.message; }
+  if (S.usda === mine) drawList(); // a newer search, or a tab, may have replaced it
 }
 
 /* ---------- amount ---------- */
@@ -152,10 +177,14 @@ async function openBarcode(barcode) {
 }
 
 /* ---------- events ---------- */
-$('addTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; drawList(); } };
-$('foodSearch').oninput = drawList;
-$('foodSearchForm').onsubmit = e => e.preventDefault();
-$('foodList').onclick = e => { const b = e.target.closest('[data-row]'); if (b) showAmount(S.rows[+b.dataset.row]); };
+$('addTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.usda = null; drawList(); } };
+$('foodSearch').oninput = () => { S.usda = null; drawList(); };
+$('foodSearchForm').onsubmit = runSearch;
+$('foodList').onclick = e => {
+  const b = e.target.closest('[data-row]');
+  if (b) showAmount(S.rows[+b.dataset.row]);
+  if (e.target.closest('[data-settings]')) $('openSettings').click();
+};
 $('newFood').onclick = () => newFood({ name: $('foodSearch').value.trim() });
 $('newMeal').onclick = () => editMeal(null);
 $('scanOpen').onclick = startScan;

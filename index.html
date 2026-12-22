@@ -8,33 +8,34 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=4ca0ab0b">
+<link rel="stylesheet" href="styles.css?v=56412e3c">
 <script type="importmap">
 { "imports": {
-  "./addfood.js": "./addfood.js?v=4ca0ab0b",
-  "./backup.js": "./backup.js?v=4ca0ab0b",
-  "./bodymap.js": "./bodymap.js?v=4ca0ab0b",
-  "./calories.js": "./calories.js?v=4ca0ab0b",
-  "./exercise.js": "./exercise.js?v=4ca0ab0b",
-  "./firebase.js": "./firebase.js?v=4ca0ab0b",
-  "./food-data.js": "./food-data.js?v=4ca0ab0b",
-  "./foodform.js": "./foodform.js?v=4ca0ab0b",
-  "./home.js": "./home.js?v=4ca0ab0b",
-  "./library.js": "./library.js?v=4ca0ab0b",
-  "./lift-data.js": "./lift-data.js?v=4ca0ab0b",
-  "./lift.js": "./lift.js?v=4ca0ab0b",
-  "./meals.js": "./meals.js?v=4ca0ab0b",
-  "./muscles.js": "./muscles.js?v=4ca0ab0b",
-  "./nutrition.js": "./nutrition.js?v=4ca0ab0b",
-  "./osu.js": "./osu.js?v=4ca0ab0b",
-  "./picker.js": "./picker.js?v=4ca0ab0b",
-  "./rest.js": "./rest.js?v=4ca0ab0b",
-  "./scanner.js": "./scanner.js?v=4ca0ab0b",
-  "./settings.js": "./settings.js?v=4ca0ab0b",
-  "./stats.js": "./stats.js?v=4ca0ab0b",
-  "./status.js": "./status.js?v=4ca0ab0b",
-  "./toast.js": "./toast.js?v=4ca0ab0b",
-  "./workout.js": "./workout.js?v=4ca0ab0b"
+  "./addfood.js": "./addfood.js?v=56412e3c",
+  "./backup.js": "./backup.js?v=56412e3c",
+  "./bodymap.js": "./bodymap.js?v=56412e3c",
+  "./calories.js": "./calories.js?v=56412e3c",
+  "./exercise.js": "./exercise.js?v=56412e3c",
+  "./firebase.js": "./firebase.js?v=56412e3c",
+  "./food-data.js": "./food-data.js?v=56412e3c",
+  "./foodform.js": "./foodform.js?v=56412e3c",
+  "./home.js": "./home.js?v=56412e3c",
+  "./library.js": "./library.js?v=56412e3c",
+  "./lift-data.js": "./lift-data.js?v=56412e3c",
+  "./lift.js": "./lift.js?v=56412e3c",
+  "./lookup.js": "./lookup.js?v=56412e3c",
+  "./meals.js": "./meals.js?v=56412e3c",
+  "./muscles.js": "./muscles.js?v=56412e3c",
+  "./nutrition.js": "./nutrition.js?v=56412e3c",
+  "./osu.js": "./osu.js?v=56412e3c",
+  "./picker.js": "./picker.js?v=56412e3c",
+  "./rest.js": "./rest.js?v=56412e3c",
+  "./scanner.js": "./scanner.js?v=56412e3c",
+  "./settings.js": "./settings.js?v=56412e3c",
+  "./stats.js": "./stats.js?v=56412e3c",
+  "./status.js": "./status.js?v=56412e3c",
+  "./toast.js": "./toast.js?v=56412e3c",
+  "./workout.js": "./workout.js?v=56412e3c"
 } }
 </script>
 </head>
@@ -182,7 +183,7 @@
     <div class="sheet-head"><h2>Add food</h2><button type="button" class="ghost" id="addClose" aria-label="Close">&times;</button></div>
     <div class="sheet-view" data-view="list">
       <form class="row" id="foodSearchForm" autocomplete="off">
-        <input type="search" id="foodSearch" placeholder="Search" aria-label="Search foods">
+        <input type="search" id="foodSearch" enterkeyhint="search" placeholder="Search" aria-label="Search foods">
         <button type="button" id="scanOpen" aria-label="Scan a barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M13.5 9v6M16 9v6"/></svg></button>
       </form>
       <div class="tabs" id="addTabs">
@@ -338,6 +339,7 @@
     <h2>Settings</h2>
     <label>Default rest time, seconds<input name="rest" type="number" inputmode="numeric" min="10" max="900" step="5" required></label>
     <label>USDA key for food search<input name="usdaKey" spellcheck="false" autocapitalize="off"></label>
+    <p class="note">Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener">fdc.nal.usda.gov</a>.</p>
     <div class="row end">
       <button type="button" id="settingsClose">Close</button>
       <button type="submit" class="primary" id="settingsSave">Save</button>
@@ -384,6 +386,6 @@
   <button class="navbtn" data-tab="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-7"/></svg><span>Progress</span></button>
 </div></nav>
 
-<script type="module" src="app.js?v=4ca0ab0b"></script>
+<script type="module" src="app.js?v=56412e3c"></script>
 </body>
 </html>

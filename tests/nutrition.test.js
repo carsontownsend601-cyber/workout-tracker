@@ -40,3 +40,18 @@ test('week average counts only days with food', () => {
   assert.deepEqual([w.days, w.average.cal, w.average.p], [2, 1500, 15]);
   assert.deepEqual(n.weekAverage(new Map(), '2026-12-21').days, 0);
 });
+
+// Numbers copied from real USDA search responses.
+const usda = (description, dataType, values, extra) => ({ description, dataType, foodNutrients: values.map(([nutrientId, unitName, value]) => ({ nutrientId, unitName, value })), ...extra });
+
+test('USDA: Foundation foods use other ids, and unknown micros stay null', () => {
+  const f = n.foodFromUsda(usda('Chicken, breast, meat and skin, raw', 'Foundation', [[2047, 'KCAL', 127], [2048, 'KCAL', 133], [1003, 'G', 21.4], [1004, 'G', 4.78], [1005, 'G', -0.428]]));
+  assert.deepEqual(f, { name: 'Chicken, breast, meat and skin, raw', serving: '100 g', servingG: 100, cal: 127, p: 21.4, c: 0, f: 4.78, fib: null, sug: null, na: null, sat: null, k: null, chol: null });
+  assert.equal(n.foodFromUsda(usda('Lunchmeat', 'Foundation', [[1063, 'G', 1.14]])).sug, 1.14);
+});
+
+test('USDA: kilojoules are not calories, and a packaged drink has no gram weight', () => {
+  assert.deepEqual(n.missingMacros(n.foodFromUsda(usda('x', 'SR Legacy', [[1062, 'kJ', 500], [1003, 'G', 1], [1004, 'G', 0], [1005, 'G', 0]]))), ['calories']);
+  const soda = n.foodFromUsda(usda('SODA', 'Branded', [[1008, 'KCAL', 42], [1093, 'MG', 4]], { brandOwner: 'Acme', servingSize: 355, servingSizeUnit: 'MLT' }));
+  assert.deepEqual([soda.name, soda.serving, soda.servingG, soda.cal, soda.na], ['SODA (Acme)', '100 ml', undefined, 42, 4]);
+});

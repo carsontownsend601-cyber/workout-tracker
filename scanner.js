@@ -1,5 +1,4 @@
-// The camera barcode reader, and the Open Food Facts lookup.
-
+// The camera barcode reader.
 const CDN = 'https://cdn.jsdelivr.net/npm/', LIBRARY = CDN + 'barcode-detector@3.2.4/dist/es/ponyfill.js', READER = CDN + 'zxing-wasm@3.1.7/dist/reader/zxing_reader.wasm';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 let run = 0; // goes up when a scan starts or stops, so an older one knows to end
@@ -28,13 +27,4 @@ export async function scan(video) {
     stream.getTracks().forEach(t => t.stop());
     video.srcObject = null;
   }
-}
-
-// The Open Food Facts product for a barcode, or null when it has none.
-export async function findProduct(barcode) {
-  const fields = 'product_name,brands,nutriments,serving_quantity,serving_quantity_unit,product_quantity_unit';
-  const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=${fields}`);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Open Food Facts answered with error ${res.status}.`);
-  return (await res.json()).product ?? null;
 }

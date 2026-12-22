@@ -442,3 +442,5 @@ body.resting { --dock: 120px; }
 #cal .builder-items .bi > :first-child { flex: 1 1 100%; min-width: 0; }
 #cal .entry .title .meta { white-space: nowrap; }
 #cal:has(.dialog-bg.open) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top, 0px)); }
+#foodList > button:not(.foodrow) { margin-top: 12px; }
+#settings .note a { color: var(--ink); }

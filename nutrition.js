@@ -79,5 +79,21 @@ export function foodFromOff(product) {
   }
   return food;
 }
+/* ---------- USDA FoodData Central ---------- */
+// Nutrient ids for each field, best first. Foundation foods list calories as 2047 and sugar as 1063.
+const USDA_IDS = { cal: [1008, 2047], p: [1003], c: [1005], f: [1004], fib: [1079], sug: [2000, 1063], na: [1093], sat: [1258], k: [1092], chol: [1253] };
+const usdaUnit = n => n.key === 'cal' ? 'KCAL' : n.unit.toUpperCase();
+
+// 100 g (or 100 ml for a packaged drink) of a USDA search result. A value in another unit counts as unknown.
+export function foodFromUsda(result) {
+  const drink = /^ml/i.test(result.servingSizeUnit ?? ''), brand = result.brandName || result.brandOwner;
+  const food = { name: brand ? `${result.description} (${brand})` : result.description, serving: drink ? '100 ml' : '100 g', ...(!drink && { servingG: 100 }) };
+  for (const n of NUTRIENTS) {
+    const hits = USDA_IDS[n.key].map(id => result.foodNutrients.find(x => x.nutrientId === id && x.unitName === usdaUnit(n) && x.value != null));
+    const hit = hits.find(Boolean);
+    food[n.key] = hit ? Math.max(0, hit.value) : null; // carbs worked out "by difference" can come out just below 0
+  }
+  return food;
+}
 // The names of calories or macros a food does not know. A food can only be logged when this is empty.
 export const missingMacros = food => METRICS.filter(m => food[m.key] == null).map(m => m.name.toLowerCase());

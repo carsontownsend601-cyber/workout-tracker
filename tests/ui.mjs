@@ -527,6 +527,49 @@ check('barcode: found, saved, not found, missing calories, camera stops', async 
   assert.deepEqual(page.problems.filter(p => !p.includes('404')), []); // the browser itself reports the missing product
 });
 
+check('USDA search: needs a key, runs on submit, logs grams, shows errors', async () => {
+  const page = await open(390), asked = [];
+  let status = 200;
+  const food = (description, dataType, cal, extra) => ({ description, dataType, foodNutrients: [[dataType === 'Foundation' ? 2047 : 1008, 'KCAL', cal], [1003, 'G', 20], [1004, 'G', 2], [1005, 'G', 0]].map(([nutrientId, unitName, value]) => ({ nutrientId, unitName, value })), ...extra });
+  await page.route(/api\.nal\.usda\.gov/, r => {
+    asked.push(new URL(r.request().url()).searchParams);
+    return r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, json: status === 200 ? { foods: [food('CHICKEN STRIPS', 'Branded', 210, { brandOwner: 'Acme', servingSizeUnit: 'g' }), food('Chicken, breast, raw', 'Foundation', 106), { description: 'No numbers', dataType: 'SR Legacy', foodNutrients: [] }] } : { error: {} } });
+  });
+  await go(page, 'food/today');
+  await page.click('#fab');
+  await page.fill('#foodSearch', 'chicken'); await page.press('#foodSearch', 'Enter');
+  assert.match(await page.textContent('#foodList'), /needs a free USDA key/);
+  if (shots) await page.screenshot({ path: `${shots}/390-usda-nokey.png` });
+  await page.click('[data-settings]');
+  await page.fill('[name=usdaKey]', 'MY-KEY'); await page.click('#settingsSave');
+  assert.equal(asked.length, 0);
+  await page.fill('#foodSearch', 'chicken breast');
+  await page.waitForTimeout(100);
+  assert.equal(asked.length, 0, 'typing does not search');
+  await page.click('#foodList button[type=submit]');
+  await page.waitForSelector('.foodrow:has-text("breast, raw")');
+  assert.deepEqual([asked.length, asked[0].get('query'), asked[0].get('api_key')], [1, 'chicken breast', 'MY-KEY']);
+  assert.deepEqual(await page.locator('#foodList h3').allTextContents(), ['USDA basic foods', 'USDA packaged foods']);
+  assert.equal(await page.locator('.foodrow').count(), 2);
+  assert.deepEqual(await small(page), []);
+  if (shots) await page.screenshot({ path: `${shots}/390-usda.png` });
+  await pick(page, 'breast, raw');
+  await page.click('#unitWrap label:nth-child(2)'); await page.fill('#amountForm [name=qty]', '170');
+  assert.deepEqual((await totals(page)).slice(0, 2), ['180.2', '34g']);
+  await page.click('#amountForm .primary'); await saves(page);
+  const last = (await logged(page)).at(-1), saved = (await db(page))['cal/settings'].foods.at(-1);
+  assert.deepEqual([last.qty, last.servingG, last.fib, saved.name, saved.servingG], [1.7, 100, null, 'Chicken, breast, raw', 100]);
+  for (const [code, text] of [[403, /did not accept your key/], [429, /search limit/]]) {
+    status = code;
+    await page.fill('#foodSearch', 'x' + code); await page.press('#foodSearch', 'Enter');
+    await page.waitForFunction(() => document.getElementById('foodList').textContent.includes('Search failed'));
+    assert.match(await page.textContent('#foodList'), text);
+  }
+  await page.click('[data-tab=foods]');
+  assert.match(await page.textContent('#foodList'), /No match here/);
+  assert.deepEqual(page.problems.filter(p => !/40\d|429/.test(p)), []);
+});
+
 check('recipes: yield splits the total, and old meals stay one serving', async () => {
   const page = await open(390);
   await go(page, 'food/today');
