@@ -72,6 +72,73 @@ export function compareSession(session, sessions, rangeOf) {
   return out;
 }
 
+/* ---------- PRs ---------- */
+// PRs use plain reps and the lower side of a unilateral set.
+const lowReps = set => isUni(set) ? Math.min(set.rl, set.rr) : set.r;
+
+// Every working set of an exercise from sessions before a date.
+export const setsBefore = (sessions, exId, date) =>
+  sessions.filter(s => s.date < date && s.entries[exId]).flatMap(s => workingSets(s.entries[exId].sets));
+
+// For each set: { e1rm, weight } when it beats everything before it, else null. Unfilled sets are null.
+// `weight` means the heaviest weight ever lifted for at least that many reps, when that rep count was done before.
+export function prFlags(sets, earlier) {
+  if (!earlier.length) return sets.map(() => null); // a first time is not a PR
+  const seen = earlier.map(s => ({ w: s.w, reps: lowReps(s) }));
+  return sets.map(set => {
+    if (!set || set.type === 'warmup' || !lowReps(set)) return null;
+    const w = set.w, reps = lowReps(set);
+    const sameReps = seen.filter(s => s.reps >= reps).map(s => s.w);
+    const flags = {
+      e1rm: e1rm(w, reps) > Math.max(...seen.map(s => e1rm(s.w, s.reps))) + 1e-9,
+      weight: sameReps.length > 0 && w > Math.max(...sameReps)
+    };
+    seen.push({ w, reps });
+    return flags.e1rm || flags.weight ? flags : null;
+  });
+}
+
+/* ---------- finish screen ---------- */
+const topScore = sets => Math.max(...workingSets(sets).map(s => e1rm(s.w, averageReps(s))));
+
+// Average percent change in best estimated 1RM, over exercises that also have an earlier session. Null if none do.
+export function netProgression(session, sessions) {
+  const changes = [];
+  for (const [exId, entry] of Object.entries(session.entries)) {
+    const prev = lastEntry(sessions, exId, session.date);
+    if (!prev || !workingSets(entry.sets).length) continue;
+    const before = topScore(prev.sets);
+    if (before > 0) changes.push((topScore(entry.sets) - before) / before * 100);
+  }
+  return changes.length ? changes.reduce((a, b) => a + b, 0) / changes.length : null;
+}
+
+// Weight times reps over a whole session. Both sides of a unilateral set count.
+export const totalVolume = session => Object.values(session.entries)
+  .flatMap(e => workingSets(e.sets)).reduce((sum, s) => sum + s.w * (isUni(s) ? s.rl + s.rr : s.r), 0);
+
+// Newest earlier session of the same day type with sets logged, or null.
+export const lastSameDay = (session, sessions) => sessions.filter(s =>
+  s.day === session.day && s.date < session.date && Object.keys(s.entries).length).pop() || null;
+
+// Every PR in a session: [{ name, set, flags }].
+export const sessionPrs = (session, sessions) => Object.entries(session.entries).flatMap(([exId, { name, sets }]) =>
+  prFlags(sets, setsBefore(sessions, exId, session.date)).map((flags, i) => ({ name, set: sets[i], flags })).filter(p => p.flags));
+
+// Seconds from the first checked set to Finish. Null for a workout logged for another day or left open for hours,
+// where the clock says nothing about the workout.
+export function workoutSeconds(startedAt, finishedAt, date) {
+  if (!startedAt || dateKey(new Date(startedAt)) !== date) return null;
+  const sec = Math.round((finishedAt - startedAt) / 1000);
+  return sec <= 6 * 3600 ? sec : null;
+}
+
+// Note from the newest earlier session that has the exercise, or ''.
+export function lastNote(sessions, exId, before) {
+  const last = sessions.filter(s => s.date < before && (s.entries[exId] || s.notes?.[exId])).pop();
+  return last?.notes?.[exId] ?? '';
+}
+
 /* ---------- calendar and body weight ---------- */
 // Trained days in a row since the last day without a session. Today only counts as rest once it's over.
 export function daysSinceRest(trained, today) {

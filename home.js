@@ -1,4 +1,4 @@
-import { homeData as liftData, startWorkout } from './lift.js';
+import { homeData as liftData, startWorkout } from './workout.js';
 import { homeData as foodData } from './calories.js';
 
 const el = document.getElementById('home');

@@ -8,17 +8,22 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=f71e8556">
+<link rel="stylesheet" href="styles.css?v=5f8229b4">
 <script type="importmap">
 { "imports": {
-  "./backup.js": "./backup.js?v=f71e8556",
-  "./calories.js": "./calories.js?v=f71e8556",
-  "./firebase.js": "./firebase.js?v=f71e8556",
-  "./home.js": "./home.js?v=f71e8556",
-  "./lift.js": "./lift.js?v=f71e8556",
-  "./settings.js": "./settings.js?v=f71e8556",
-  "./stats.js": "./stats.js?v=f71e8556",
-  "./status.js": "./status.js?v=f71e8556"
+  "./backup.js": "./backup.js?v=5f8229b4",
+  "./calories.js": "./calories.js?v=5f8229b4",
+  "./firebase.js": "./firebase.js?v=5f8229b4",
+  "./home.js": "./home.js?v=5f8229b4",
+  "./library.js": "./library.js?v=5f8229b4",
+  "./lift-data.js": "./lift-data.js?v=5f8229b4",
+  "./lift.js": "./lift.js?v=5f8229b4",
+  "./picker.js": "./picker.js?v=5f8229b4",
+  "./rest.js": "./rest.js?v=5f8229b4",
+  "./settings.js": "./settings.js?v=5f8229b4",
+  "./stats.js": "./stats.js?v=5f8229b4",
+  "./status.js": "./status.js?v=5f8229b4",
+  "./workout.js": "./workout.js?v=5f8229b4"
 } }
 </script>
 </head>
@@ -39,6 +44,8 @@
 <div id="status" role="alert"></div>
 
 <main id="home" hidden></main>
+
+<section id="workout" class="liftmain" hidden><p class="muted pad">Loading…</p></section>
 
 <section id="lift" hidden>
   <div class="liftmain" id="liftApp"><p class="muted pad">Loading…</p></div>
@@ -340,6 +347,33 @@
   </form>
 </div>
 
+<div class="dialog-bg" id="picker">
+  <div class="dialog">
+    <h2 id="pickTitle"></h2>
+    <div id="pickExisting">
+      <input id="pickSearch" type="search" placeholder="Search your exercises" aria-label="Search your exercises" autocomplete="off">
+      <div id="pickList"></div>
+      <div class="row end"><button type="button" id="pickClose">Close</button><button type="button" class="primary" id="pickNew">New exercise</button></div>
+    </div>
+    <form id="newExercise" autocomplete="off" hidden>
+      <label>Name<input name="name" required maxlength="60"></label>
+      <div class="pair">
+        <label>Target reps<input name="reps"></label>
+        <label>Jump, lb<input name="inc" inputmode="decimal" placeholder="5"></label>
+      </div>
+      <label>Main muscle<select name="muscle"></select></label>
+      <label class="check"><input type="checkbox" name="uni"> Unilateral: log left and right reps</label>
+      <p class="note warn" id="pickMsg" role="alert"></p>
+      <div class="row end"><button type="button" id="pickBack">Back</button><button type="submit" class="primary">Use it today</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="restbar" role="timer" aria-label="Rest timer" hidden><div class="restbar-in">
+  <span class="rest-label">Rest <b id="restLeft"></b></span>
+  <button data-rest="-15">-15s</button><button data-rest="15">+15s</button><button data-rest="skip">Skip</button>
+</div></div>
+
 <nav class="bottomnav" aria-label="Sections"><div class="bottomnav-in">
   <button class="navbtn" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
   <button class="navbtn" data-tab="train"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></svg><span>Train</span></button>
@@ -347,6 +381,6 @@
   <button class="navbtn" data-tab="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-7"/></svg><span>Progress</span></button>
 </div></nav>
 
-<script type="module" src="app.js?v=f71e8556"></script>
+<script type="module" src="app.js?v=5f8229b4"></script>
 </body>
 </html>

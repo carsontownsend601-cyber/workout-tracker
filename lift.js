@@ -1,104 +1,18 @@
-import { F, userCol } from './firebase.js';
-import { setStatus, clearStatus } from './status.js';
-import { bestE1rm, compareSession, dateKey, daysSinceRest, isUni, lastEntry, moveUp, repRange, topWeight, volume, workingSets } from './stats.js';
+// Exercises, lift charts, calendar and past sessions. Logging and editing sets live in workout.js.
+import { data, DAY, deleteSession, findEx, flushPlan, nameOf, onLoaded, schedulePlanSave, today, sd, fmt, esc, setsText } from './lift-data.js';
+import { bestE1rm, dateKey, daysSinceRest, isUni, topWeight, volume, workingSets } from './stats.js';
+import { startEdit } from './workout.js';
+import { DEFAULT_REPS, DEFAULT_INC } from './library.js';
 
-const DAY = { A: 'Anterior', P: 'Posterior' };
-const SEED = {
-  A: [['leg-press','Leg press',2,445,20],['leg-extensions','Leg extensions',2,250,10],['smith-incline','Smith incline press',2,110,5],['chest-fly','Chest fly',2,140,10],['shoulder-press','Shoulder press',2,110,5],['sa-lat-raise','SA cable lat raises',2,32.5,2.5],['sa-tricep-ext','SA tricep extension',2,32.5,2.5],['ab-crunch','Ab crunches',2,135,10]],
-  P: [['lat-pulldown','Lat pulldown',2,180,10],['recline-curls','Recline curls',2,25,5],['reverse-curls','Reverse curls',1,32.5,2.5],['close-grip-rows','Close-grip rows',2,170,10],['sldl','SLDL',2,200,10],['hamstring-curl','Hamstring curl',2,130,10],['calf-raises','Calf raises',2,250,20],['adductors','Adductors',1,150,10],['abductors','Abductors',1,150,10]]
-};
 const METRICS = {
   top: { label: 'Top weight', long: 'Heaviest set' },
   e1rm: { label: 'Est. 1RM', long: 'Estimated 1RM' },
   vol: { label: 'Volume', long: 'Volume (weight × reps)' }
 };
 
-const S = { ready: false, plan: null, sessions: [], tab: 'log', day: 'A', date: today(), draft: {}, metric: 'top', exId: null, selIdx: null, pending: null, msg: '', calDay: null, saving: false };
-let store, queue = Promise.resolve(), planTimer = null;
-
-/* ---------- helpers ---------- */
-function today() { return dateKey(new Date()); }
-function sd(s) { const [y, m, d] = s.split('-').map(Number); const o = { month: 'short', day: 'numeric' }; if (y !== new Date().getFullYear()) o.year = 'numeric'; return new Date(y, m - 1, d).toLocaleDateString('en-US', o); }
-const fmt = n => String(Math.round(n * 100) / 100);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const clone = o => JSON.parse(JSON.stringify(o));
-const cmp = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1;
-const nameOf = ex => ex.name.trim() || 'Untitled';
-function seedPlan() {
-  const mk = r => ({ id: r[0], name: r[1], sets: r[2], reps: '6-8', start: r[3], inc: r[4] });
-  return { A: SEED.A.map(mk), P: SEED.P.map(mk) };
-}
-function seedInc(id) { const r = [...SEED.A, ...SEED.P].find(x => x[0] === id); return r ? r[4] : 5; }
-const UNIHEAD = '<div class="set uni sethead" aria-hidden="true"><span></span><span>Weight</span><span></span><span>Left</span><span>Right</span></div>';
-function findEx(id) { return [...S.plan.A, ...S.plan.P].find(e => e.id === id); }
-
-/* ---------- storage (Firebase) ---------- */
-async function openStore() {
-  const col = await userCol('docs');
-  return {
-    async load() {
-      const snap = await F.getDocsFromServer(col);
-      let plan = null; const sessions = [];
-      snap.forEach(d => {
-        const v = d.data();
-        if (d.id === 'plan') plan = v;
-        else if (d.id.startsWith('s-')) sessions.push({ id: d.id, ...v });
-      });
-      return { plan, sessions };
-    },
-    savePlan: p => F.setDoc(F.doc(col, 'plan'), p),
-    saveSession: s => { const { id, ...rest } = s; return F.setDoc(F.doc(col, id), rest); },
-    deleteSession: id => F.deleteDoc(F.doc(col, id))
-  };
-}
-// Writes run one at a time. An error stays on screen until that same thing saves.
-function enqueue(name, fn) {
-  const job = queue.then(fn);
-  queue = job.then(() => clearStatus(name), e => setStatus(name, 'Could not save: ' + e.message));
-  return job;
-}
-function schedulePlanSave() {
-  clearTimeout(planTimer);
-  planTimer = setTimeout(flushPlan, 500);
-}
-function flushPlan() {
-  if (planTimer === null) return;
-  clearTimeout(planTimer); planTimer = null;
-  const snapshot = clone(S.plan);
-  enqueue('plan', () => store.savePlan(snapshot)).catch(() => {}); // shown by enqueue
-}
-window.addEventListener('pagehide', flushPlan);
+const S = { tab: 'charts', day: 'A', metric: 'top', exId: null, selIdx: null, pending: null, calDay: null };
 
 /* ---------- data helpers ---------- */
-function prefill(ex, i) {
-  const le = lastEntry(S.sessions, ex.id);
-  const up = le && moveUp(ex, le.sets);
-  if (up) return fmt(up.to);
-  if (le) return fmt((le.sets[i] || le.sets[le.sets.length - 1]).w);
-  return ex.start === '' || ex.start == null ? '' : fmt(ex.start);
-}
-function getDraft(exId, i) {
-  const d = S.draft[exId] && S.draft[exId][i];
-  return d || { w: prefill(findEx(exId), i), r: '' };
-}
-/* Unsaved sets live on this device until the session is confirmed, so a page reload keeps them. */
-const DRAFT_KEY = 'liftlog.draft';
-function saveDraft() {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ day: S.day, date: S.date, draft: S.draft }));
-    clearStatus('draft');
-  } catch (e) { setStatus('draft', 'Could not keep your unsaved sets on this device: ' + e.message); }
-}
-function restoreDraft() {
-  const d = JSON.parse(localStorage.getItem(DRAFT_KEY));
-  if (!d || !Object.keys(d.draft).length) return;
-  S.draft = d.draft; S.day = d.day; S.date = d.date;
-}
-function setDraft(exId, i, k, v) {
-  const cur = getDraft(exId, i);
-  (S.draft[exId] || (S.draft[exId] = []))[i] = { ...cur, [k]: v };
-  saveDraft();
-}
 function metricVal(sets, side) {
   if (S.metric === 'top') return topWeight(sets);
   if (S.metric === 'e1rm') return Math.round(bestE1rm(sets, side) * 10) / 10;
@@ -106,47 +20,15 @@ function metricVal(sets, side) {
 }
 function loggedExercises() {
   const names = {};
-  S.sessions.forEach(s => { for (const id in s.entries) names[id] = s.entries[id].name; });
+  data.sessions.forEach(s => { for (const id in s.entries) names[id] = s.entries[id].name; });
   const out = [];
-  [...S.plan.A, ...S.plan.P].forEach(e => { if (names[e.id]) { out.push({ id: e.id, name: nameOf(e) }); delete names[e.id]; } });
+  [...data.plan.A, ...data.plan.P].forEach(e => { if (names[e.id]) { out.push({ id: e.id, name: nameOf(e) }); delete names[e.id]; } });
   Object.keys(names).forEach(id => out.push({ id, name: names[id] }));
   return out;
 }
-const setsText = sets => sets.map(s => fmt(s.w) + '×' + (isUni(s) ? s.rl + 'L/' + s.rr + 'R' : s.r)).join(', ');
-
 /* ---------- views ---------- */
 function dayToggle() {
   return `<div class="seg" role="group" aria-label="Training day">${['A', 'P'].map(d => `<button data-act="day" data-v="${d}" aria-pressed="${S.day === d}">${DAY[d]}</button>`).join('')}</div>`;
-}
-
-function logView() {
-  if (S.review) return reviewView();
-  const last = S.sessions[S.sessions.length - 1];
-  const hint = last ? `Last session: ${DAY[last.day]}, ${sd(last.date)}.` : 'No sessions yet. Weights start from your plan.';
-  const list = S.plan[S.day];
-  const exs = list.map(ex => {
-    const le = lastEntry(S.sessions, ex.id);
-    const sub = `${ex.sets} ${ex.sets === 1 ? 'set' : 'sets'}, ${esc(ex.reps)} reps` + (le ? `. Last, ${sd(le.date)}: ${setsText(le.sets)}` : '');
-    const rows = Array.from({ length: ex.sets }, (_, i) => {
-      const d = getDraft(ex.id, i), ls = le && le.sets[i];
-      const repIn = (k, ph, lab) => `<input inputmode="numeric" autocomplete="off" data-k="${k}" data-ex="${ex.id}" data-i="${i}" value="${esc(d[k] || '')}" placeholder="${ph}" aria-label="${esc(nameOf(ex))} set ${i + 1} ${lab}">`;
-      const reps = ex.uni
-        ? repIn('rl', ls && isUni(ls) ? ls.rl + ' L' : 'L', 'left reps') + repIn('rr', ls && isUni(ls) ? ls.rr + ' R' : 'R', 'right reps')
-        : repIn('r', ls && !isUni(ls) ? ls.r : 'reps', 'reps');
-      return `<div class="set${ex.uni ? ' uni' : ''}"><span class="sl">Set ${i + 1}</span>
-        <input inputmode="decimal" autocomplete="off" data-k="w" data-ex="${ex.id}" data-i="${i}" value="${esc(d.w)}" aria-label="${esc(nameOf(ex))} set ${i + 1} weight in pounds">
-        <span class="x">lb ×</span>${reps}</div>`;
-    }).join('');
-    const up = le && moveUp(ex, le.sets);
-    const upNote = up ? `<p class="up">You hit ${up.top} reps on every set at ${fmt(up.from)} lb. Move up to <b>${fmt(up.to)} lb</b> (+${fmt(ex.inc)}).</p>` : '';
-    return `<section class="ex"><h2>${esc(nameOf(ex))}</h2><p class="sub">${sub}</p>${upNote}${ex.uni ? UNIHEAD : ''}${rows}</section>`;
-  }).join('');
-  return `${dayToggle()}
-    <div class="meta"><span class="muted small">${hint}</span>
-      <label><span class="small muted">Date</span><input type="date" id="date" value="${S.date}"></label></div>
-    ${S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : ''}
-    ${exs || '<p class="muted pad">No exercises for this day. Add some under Exercises.</p>'}
-    <div class="savebar"><button class="primary" data-act="save">Save ${DAY[S.day].toLowerCase()} session</button></div>`;
 }
 
 function ticks(min, max) {
@@ -181,7 +63,7 @@ function chartsView() {
     return `<p class="muted pad">No sessions logged yet. Save one under Train and your lifts chart here.</p>`;
   }
   if (!list.some(e => e.id === S.exId)) { S.exId = list[0].id; S.selIdx = null; }
-  const sess = S.sessions.filter(s => s.entries[S.exId] && workingSets(s.entries[S.exId].sets).length);
+  const sess = data.sessions.filter(s => s.entries[S.exId] && workingSets(s.entries[S.exId].sets).length);
   const two = S.metric !== 'top' && sess.some(s => s.entries[S.exId].sets.some(isUni));
   const sides = two ? ['L', 'R'] : [null];
   const pts = sess.map(s => { const sets = s.entries[S.exId].sets, vs = sides.map(x => metricVal(sets, x)); return { date: s.date, sets, vs, v: Math.max(...vs) }; });
@@ -203,17 +85,15 @@ function chartsView() {
 }
 
 function sessionRow(s) {
-  const lifts = Object.values(s.entries), n = lifts.reduce((a, e) => a + e.sets.length, 0);
+  const lifts = Object.values(s.entries), n = lifts.reduce((a, e) => a + workingSets(e.sets).length, 0);
   const armed = S.pending === 's:' + s.id;
   return `<li><span><span class="what">${DAY[s.day]}, ${sd(s.date)}</span><br><span class="muted small">${lifts.length ? `${lifts.length} exercises, ${n} sets` : 'Gym day, no sets logged'}</span></span>
       <span class="rowacts">${lifts.length ? `<button class="link" data-act="editsess" data-id="${s.id}">Edit</button>` : ''}
       <button class="link${armed ? ' danger' : ''}" data-act="delsess" data-id="${s.id}">${armed ? 'Confirm delete' : 'Delete'}</button></span></li>`;
 }
 function sessionsView() {
-  if (S.edit) return editView();
-  const note = S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : '';
-  if (!S.sessions.length) return note + '<p class="muted pad">No sessions logged yet.</p>';
-  return `${note}<ul class="hist">${S.sessions.slice().reverse().map(sessionRow).join('')}</ul>`;
+  if (!data.sessions.length) return '<p class="muted pad">No sessions logged yet.</p>';
+  return `<ul class="hist">${data.sessions.slice().reverse().map(sessionRow).join('')}</ul>`;
 }
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -243,12 +123,12 @@ function yearBlock(y, trained, legend) {
 }
 
 function calendarView() {
-  const trained = trainedDates();
+  const trained = new Set(data.sessions.map(s => s.date));
   const now = new Date().getFullYear();
-  const first = S.sessions.length ? Math.min(now, Number(S.sessions[0].date.slice(0, 4))) : now;
+  const first = data.sessions.length ? Math.min(now, Number(data.sessions[0].date.slice(0, 4))) : now;
   let years = '';
   for (let y = now; y >= first; y--) years += yearBlock(y, trained, y === now);
-  const sel = S.calDay ? S.sessions.filter(s => s.date === S.calDay) : [];
+  const sel = S.calDay ? data.sessions.filter(s => s.date === S.calDay) : [];
   const detail = sel.length ? sel.map(s => !Object.keys(s.entries).length ? `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <p class="muted">Gym day with no sets logged here.</p>` : `<h2 class="sec">${DAY[s.day]}, ${sd(s.date)}</h2>
       <ul class="hist">${Object.keys(s.entries).map(id => `<li><span><span class="what">${esc(s.entries[id].name)}</span><br><span class="muted">${setsText(s.entries[id].sets)}</span></span></li>`).join('')}</ul>
@@ -263,35 +143,12 @@ function calendarView() {
 }
 
 export function showTab(tab) {
-  if (tab === S.tab) return;
-  flushPlan(); S.tab = tab; S.msg = ''; render();
-}
-
-/* ---------- Home ---------- */
-const hasDraft = () => Object.keys(S.draft).length > 0;
-const trainedDates = () => new Set(S.sessions.map(s => s.date));
-function rangeOf(exId) { const ex = findEx(exId); return ex ? repRange(ex.reps) : null; }
-
-// What the Home tab shows about lifting, or null until the data has loaded.
-export function homeData() {
-  if (!S.ready) return null;
-  const logged = S.sessions.filter(s => Object.keys(s.entries).length);
-  const last = logged[logged.length - 1];
-  const list = S.plan[S.day];
-  return {
-    day: DAY[S.day], exercises: list.length, sets: list.reduce((n, ex) => n + ex.sets, 0), started: hasDraft(),
-    sinceRest: daysSinceRest(trainedDates(), today()),
-    last: last ? { day: DAY[last.day], date: sd(last.date), result: compareSession(last, S.sessions, rangeOf) } : null
-  };
-}
-export function startWorkout() {
-  if (!hasDraft()) S.date = today();
-  S.msg = ''; render();
-  location.hash = 'train/log';
+  if (tab === S.tab) { render(); return; }
+  flushPlan(); S.tab = tab; S.pending = null; render();
 }
 
 function planView() {
-  const list = S.plan[S.day];
+  const list = data.plan[S.day];
   const rows = list.map((ex, i) => {
     const armed = S.pending === 'x:' + ex.id;
     return `<div class="exrow">
@@ -301,6 +158,7 @@ function planView() {
         <label><span>Target reps</span><input class="text" data-f="reps" data-ex="${ex.id}" value="${esc(ex.reps)}"></label>
         <label><span>Start weight, lb</span><input class="text" inputmode="decimal" data-f="start" data-ex="${ex.id}" value="${ex.start === '' || ex.start == null ? '' : fmt(ex.start)}"></label>
         <label><span>Jump when you hit top reps, lb</span><input class="text" inputmode="decimal" data-f="inc" data-ex="${ex.id}" value="${ex.inc > 0 ? fmt(ex.inc) : ''}"></label>
+        <label><span>Rest, seconds</span><input class="text" inputmode="numeric" data-f="restSec" data-ex="${ex.id}" value="${ex.restSec ?? ''}" placeholder="Default"></label>
       </div>
       <label class="chk"><input type="checkbox" data-f="uni" data-ex="${ex.id}"${ex.uni ? ' checked' : ''}> Unilateral: log left and right reps</label>
       <div class="acts">
@@ -318,118 +176,15 @@ function planView() {
 
 function render() {
   const app = document.getElementById('liftApp');
-  if (!S.ready) return;
-  const views = { log: logView, charts: chartsView, calendar: calendarView, sessions: sessionsView, plan: planView };
+  if (!data.ready) return;
+  const views = { charts: chartsView, calendar: calendarView, sessions: sessionsView, plan: planView };
   app.innerHTML = views[S.tab]();
   document.dispatchEvent(new Event('datachange'));
 }
 
 /* ---------- actions ---------- */
-function saveSession() {
-  const entries = {}; let n = 0;
-  S.plan[S.day].forEach(ex => {
-    const sets = [];
-    for (let i = 0; i < ex.sets; i++) {
-      const d = getDraft(ex.id, i), w = parseFloat(d.w);
-      if (isNaN(w) || w < 0) continue;
-      if (ex.uni) {
-        const rl = parseInt(d.rl, 10) || 0, rr = parseInt(d.rr, 10) || 0;
-        if (rl > 0 || rr > 0) sets.push({ w, rl, rr });
-      } else {
-        const r = parseInt(d.r, 10);
-        if (r > 0) sets.push({ w, r });
-      }
-    }
-    if (sets.length) { entries[ex.id] = { name: nameOf(ex), sets }; n += sets.length; }
-  });
-  if (!n) { S.msg = 'Enter weight and reps for at least one set.'; render(); return; }
-  S.review = { id: 's-' + S.date + '-' + Date.now().toString(36), date: S.date, day: S.day, entries, n };
-  S.msg = '';
-  render(); window.scrollTo(0, 0);
-}
-
-// The draft is cleared only after Firestore confirms the save.
-async function commitSession() {
-  const { n, ...s } = S.review;
-  S.saving = true; render();
-  try { await enqueue('session', () => store.saveSession(s)); }
-  catch { return; } // enqueue already put the error on screen; the review stays open to try again
-  finally { S.saving = false; render(); }
-  S.sessions.push(s); S.sessions.sort(cmp);
-  S.plan[s.day].forEach(ex => { delete S.draft[ex.id]; });
-  S.msg = `Saved ${n} ${n === 1 ? 'set' : 'sets'}.`;
-  S.day = s.day === 'A' ? 'P' : 'A';
-  S.date = today();
-  saveDraft();
-  S.review = null;
-  render(); window.scrollTo(0, 0);
-}
-
-function reviewView() {
-  const r = S.review;
-  const items = S.plan[r.day].filter(ex => r.entries[ex.id]).map(ex => `<li><span><span class="what">${esc(r.entries[ex.id].name)}</span><br><span class="muted">${setsText(r.entries[ex.id].sets)}</span></span></li>`).join('');
-  const skipped = S.plan[r.day].filter(ex => !r.entries[ex.id]).map(ex => esc(nameOf(ex)));
-  return `<h2 class="sec" style="margin-top:0">Review ${DAY[r.day].toLowerCase()} session</h2>
-    <p class="muted small" style="margin:4px 0 0">${sd(r.date)}, ${r.n} ${r.n === 1 ? 'set' : 'sets'}</p>
-    <ul class="hist">${items}</ul>
-    ${skipped.length ? `<p class="muted small">Not logged: ${skipped.join(', ')}.</p>` : ''}
-    <div class="savebar"><button class="primary" data-act="confirm"${S.saving ? ' disabled' : ''}>${S.saving ? 'Saving…' : 'Confirm save'}</button>
-      <button class="link" data-act="back"${S.saving ? ' disabled' : ''}>Back to editing</button></div>`;
-}
-
-function startEdit(id) {
-  const s = S.sessions.find(x => x.id === id);
-  const entries = {};
-  Object.keys(s.entries).forEach(k => { entries[k] = { name: s.entries[k].name, sets: s.entries[k].sets.map(x => isUni(x) ? { w: fmt(x.w), rl: String(x.rl), rr: String(x.rr) } : { w: fmt(x.w), r: String(x.r) }) }; });
-  S.edit = { id: s.id, day: s.day, date: s.date, entries };
-  S.msg = '';
-  render(); window.scrollTo(0, 0);
-}
-
-function saveEdit() {
-  const entries = {}; let n = 0;
-  Object.keys(S.edit.entries).forEach(id => {
-    const en = S.edit.entries[id], sets = [];
-    en.sets.forEach(x => {
-      const w = parseFloat(x.w);
-      if (isNaN(w) || w < 0) return;
-      if ('rl' in x) { const rl = parseInt(x.rl, 10) || 0, rr = parseInt(x.rr, 10) || 0; if (rl > 0 || rr > 0) sets.push({ w, rl, rr }); }
-      else { const r = parseInt(x.r, 10); if (r > 0) sets.push({ w, r }); }
-    });
-    if (sets.length) { entries[id] = { name: en.name, sets }; n += sets.length; }
-  });
-  if (!n) { S.msg = 'A session needs at least one set. Use Delete to remove the whole session.'; render(); return; }
-  const s = { id: S.edit.id, date: S.edit.date, day: S.edit.day, entries };
-  S.sessions = S.sessions.map(x => x.id === s.id ? s : x).sort(cmp);
-  enqueue(s.id, () => store.saveSession(clone(s))).catch(() => {}); // shown by enqueue
-  S.edit = null; S.selIdx = null; S.msg = 'Session updated.';
-  render(); window.scrollTo(0, 0);
-}
-
-function editView() {
-  const e = S.edit;
-  const blocks = Object.keys(e.entries).map(id => {
-    const en = e.entries[id];
-    const rows = en.sets.map((x, i) => {
-      const uni = 'rl' in x;
-      const repIn = (k, ph, lab) => `<input inputmode="numeric" autocomplete="off" data-ek="${k}" data-ex="${id}" data-i="${i}" value="${esc(x[k])}" placeholder="${ph}" aria-label="${esc(en.name)} set ${i + 1} ${lab}">`;
-      return `<div class="set${uni ? ' uni' : ''}"><span class="sl">Set ${i + 1}</span>
-      <input inputmode="decimal" autocomplete="off" data-ek="w" data-ex="${id}" data-i="${i}" value="${esc(x.w)}" aria-label="${esc(en.name)} set ${i + 1} weight in pounds">
-      <span class="x">lb ×</span>${uni ? repIn('rl', 'L', 'left reps') + repIn('rr', 'R', 'right reps') : repIn('r', 'reps', 'reps')}</div>`;
-    }).join('');
-    return `<section class="ex"><h2>${esc(en.name)}</h2>${en.sets.some(x => 'rl' in x) ? UNIHEAD : ''}${rows}<button class="link" data-act="addset" data-id="${id}">Add set</button></section>`;
-  }).join('');
-  return `<h2 class="sec" style="margin-top:0">Edit ${DAY[e.day].toLowerCase()} session</h2>
-    <div class="meta"><span class="muted small">Clear a set’s reps to remove it.</span>
-      <label><span class="small muted">Date</span><input type="date" id="editdate" value="${e.date}"></label></div>
-    ${S.msg ? `<p class="msg" role="status">${esc(S.msg)}</p>` : ''}
-    ${blocks}
-    <div class="savebar"><button class="primary" data-act="saveedit">Save changes</button>
-      <button class="link" data-act="canceledit">Cancel</button></div>`;
-}
-
 function move(id, dir) {
-  const list = S.plan[S.day], i = list.findIndex(e => e.id === id), j = i + dir;
+  const list = data.plan[S.day], i = list.findIndex(e => e.id === id), j = i + dir;
   if (j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   schedulePlanSave(); render();
@@ -437,19 +192,16 @@ function move(id, dir) {
 
 document.getElementById('liftApp').addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.ek) { S.edit.entries[t.dataset.ex].sets[+t.dataset.i][t.dataset.ek] = t.value; return; }
-  if (t.id === 'editdate' && t.value) { S.edit.date = t.value; return; }
-  if (t.dataset.k) { setDraft(t.dataset.ex, +t.dataset.i, t.dataset.k, t.value); return; }
   if (t.dataset.f) {
     const ex = findEx(t.dataset.ex), f = t.dataset.f;
     if (f === 'uni') ex.uni = t.checked;
     else if (f === 'sets') ex.sets = parseInt(t.value, 10);
     else if (f === 'start') { const v = parseFloat(t.value); ex.start = isNaN(v) ? '' : v; }
     else if (f === 'inc') { const v = parseFloat(t.value); ex.inc = isNaN(v) ? 0 : v; }
+    else if (f === 'restSec') { const v = parseInt(t.value, 10); if (v > 0) ex.restSec = v; else delete ex.restSec; }
     else ex[f] = t.value;
     schedulePlanSave(); return;
   }
-  if (t.id === 'date' && t.value) { S.date = t.value; saveDraft(); return; }
   if (t.id === 'exsel') { S.exId = t.value; S.selIdx = null; render(); }
 });
 
@@ -458,43 +210,36 @@ function onAct(e) {
   if (!b) return;
   const act = b.dataset.act, v = b.dataset.v, id = b.dataset.id;
   if (S.pending && !(act === 'delsess' || act === 'delex')) S.pending = null;
-  if (act === 'day') { S.day = v; S.msg = ''; saveDraft(); render(); }
-  else if (act === 'save') saveSession();
-  else if (act === 'confirm') commitSession();
-  else if (act === 'back') { S.review = null; render(); window.scrollTo(0, 0); }
-  else if (act === 'editsess') startEdit(id);
-  else if (act === 'saveedit') saveEdit();
-  else if (act === 'canceledit') { S.edit = null; S.msg = ''; render(); window.scrollTo(0, 0); }
-  else if (act === 'addset') { const sets = S.edit.entries[id].sets, l = sets[sets.length - 1]; sets.push(l && 'rl' in l ? { w: l.w, rl: '', rr: '' } : { w: l ? l.w : '', r: '' }); render(); }
+  if (act === 'day') { S.day = v; render(); }
+  else if (act === 'editsess' || act === 'caledit') startEdit(id);
   else if (act === 'metric') { S.metric = v; render(); }
   else if (act === 'calday') { S.calDay = S.calDay === v ? null : v; render(); }
-  else if (act === 'caledit') { startEdit(id); location.hash = 'progress/sessions'; }
   else if (act === 'pt') { S.selIdx = +b.dataset.i; render(); }
   else if (act === 'swapday') {
     const other = S.day === 'A' ? 'P' : 'A';
-    const ex = S.plan[S.day].find(x => x.id === id);
-    S.plan[S.day] = S.plan[S.day].filter(x => x.id !== id);
-    S.plan[other].push(ex);
+    const ex = data.plan[S.day].find(x => x.id === id);
+    data.plan[S.day] = data.plan[S.day].filter(x => x.id !== id);
+    data.plan[other].push(ex);
     schedulePlanSave(); render();
   }
   else if (act === 'up') move(id, -1);
   else if (act === 'down') move(id, 1);
   else if (act === 'add') {
-    const ex = { id: 'x-' + Math.random().toString(36).slice(2, 8), name: 'New exercise', sets: 2, reps: '6-8', start: '' };
-    S.plan[S.day].push(ex); schedulePlanSave(); render();
+    const ex = { id: 'x-' + Math.random().toString(36).slice(2, 8), name: 'New exercise', sets: 2, reps: DEFAULT_REPS, start: '', inc: DEFAULT_INC };
+    data.plan[S.day].push(ex); schedulePlanSave(); render();
     const el = document.querySelector(`[data-f="name"][data-ex="${ex.id}"]`);
     if (el) { el.focus(); el.select(); }
   }
   else if (act === 'delex') {
     if (S.pending === 'x:' + id) {
-      S.plan[S.day] = S.plan[S.day].filter(x => x.id !== id); S.pending = null; schedulePlanSave();
+      data.plan[S.day] = data.plan[S.day].filter(x => x.id !== id); S.pending = null; schedulePlanSave();
     } else S.pending = 'x:' + id;
     render();
   }
   else if (act === 'delsess') {
     if (S.pending === 's:' + id) {
-      S.sessions = S.sessions.filter(x => x.id !== id); S.pending = null; S.selIdx = null;
-      enqueue(id, () => store.deleteSession(id)).catch(() => {}); // shown by enqueue
+      S.pending = null; S.selIdx = null;
+      deleteSession(id).then(render, () => {}); // a failed delete shows its own error
     } else S.pending = 's:' + id;
     render();
   }
@@ -504,21 +249,4 @@ document.getElementById('lift').addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.hit')) { e.preventDefault(); onAct(e); }
 });
 
-/* ---------- boot ---------- */
-(async function () {
-  try {
-    store = await openStore();
-    const d = await store.load();
-    if (d.plan && !(Array.isArray(d.plan.A) && Array.isArray(d.plan.P))) throw new Error('your exercise plan has an unexpected shape.');
-    S.plan = d.plan || seedPlan();
-    [...S.plan.A, ...S.plan.P].forEach(ex => { if (ex.inc == null) ex.inc = seedInc(ex.id); });
-    S.sessions = d.sessions.sort(cmp);
-    const last = S.sessions[S.sessions.length - 1];
-    if (last) S.day = last.day === 'A' ? 'P' : 'A';
-    restoreDraft();
-    S.ready = true;
-    render();
-  } catch (e) {
-    setStatus('lift-load', 'Could not load your lifts: ' + e.message);
-  }
-})();
+onLoaded(render);

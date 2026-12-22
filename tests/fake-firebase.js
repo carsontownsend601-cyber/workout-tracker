@@ -56,6 +56,13 @@ function checkFields(v, path) {
   if (v === undefined) throw new Error(`Unsupported field value: undefined (${path})`);
   if (v && typeof v === 'object') for (const k in v) checkFields(v[k], `${path}.${k}`);
 }
+const isMap = v => v && typeof v === 'object' && !Array.isArray(v);
+function deepMerge(a, b) {
+  if (!isMap(a) || !isMap(b)) return b;
+  const out = { ...a };
+  for (const k in b) out[k] = deepMerge(a[k], b[k]);
+  return out;
+}
 async function write(change) {
   await new Promise(r => setTimeout(r, 20));
   if (window.fakeDb.failSaves) throw new Error('fake save failure');
@@ -73,7 +80,7 @@ const byDate = snap => ({ ...snap, docs: snap.docs.filter(d => d.data().date).so
 export const fs = {};
 export const F = {
   doc: (col, id) => ({ path: `${col.name}/${id}` }),
-  setDoc: async (ref, data) => { checkFields(data, ref.path); const saved = copy(data); return write(() => { db[ref.path] = saved; }); },
+  setDoc: async (ref, data, { merge } = {}) => { checkFields(data, ref.path); const saved = copy(data); return write(() => { db[ref.path] = merge ? deepMerge(db[ref.path], saved) : saved; }); },
   deleteDoc: ref => write(() => { delete db[ref.path]; }),
   getDocsFromServer: async col => colSnap(col.name),
   orderBy: () => null, limit: () => null,

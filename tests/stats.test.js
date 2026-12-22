@@ -105,3 +105,63 @@ test('7-day average covers seven days ending on the weigh-in', () => {
   assert.deepEqual(pts.map(p => p.date), ['2026-03-05', '2026-03-06', '2026-03-12']);
   assert.equal(pts[2].avg, 182);
 });
+
+test('PRs: first time is not a PR', () => {
+  assert.deepEqual(st.prFlags([{ w: 100, r: 8 }, { w: 110, r: 8 }], []), [null, null]);
+});
+
+test('PRs: best estimated 1RM and heaviest weight at a rep count', () => {
+  const old = [{ w: 100, r: 8 }, { w: 120, r: 3 }];
+  assert.deepEqual(st.prFlags([{ w: 105, r: 8 }], old), [{ e1rm: true, weight: true }]);
+  assert.deepEqual(st.prFlags([{ w: 105, r: 5 }], old), [{ e1rm: false, weight: true }]);
+  assert.deepEqual(st.prFlags([{ w: 100, r: 10 }], old), [{ e1rm: true, weight: false }]);
+  assert.deepEqual(st.prFlags([{ w: 95, r: 7 }], old), [null], '100x8 already covers 95x7');
+  assert.deepEqual(st.prFlags([{ w: 40, r: 20 }], old), [null], 'a light set at new reps is not a PR');
+});
+
+test('PRs: repeating a set in one workout counts once, unfilled and warm-up sets never do', () => {
+  const flags = st.prFlags([null, { w: 300, r: 8, type: 'warmup' }, { w: 105, r: 8 }, { w: 105, r: 8 }], [{ w: 100, r: 8 }]);
+  assert.deepEqual(flags.map(Boolean), [false, false, true, false]);
+});
+
+test('PRs: unilateral uses the lower side, and RIR never counts', () => {
+  const old = [{ w: 30, rl: 8, rr: 8 }];
+  assert.equal(st.prFlags([{ w: 30, rl: 12, rr: 8 }], old)[0], null);
+  assert.equal(st.prFlags([{ w: 30, rl: 12, rr: 9 }], old)[0].e1rm, true);
+  assert.equal(st.prFlags([{ w: 30, rl: 8, rr: 8, rir: 5 }], old)[0], null);
+});
+
+test('PRs: a backdated session only looks at earlier dates', () => {
+  const list = [ses('2026-01-01', [{ w: 100, r: 8 }]), ses('2026-01-09', [{ w: 150, r: 8 }])];
+  assert.equal(st.sessionPrs(ses('2026-01-05', [{ w: 110, r: 8 }]), list).length, 1);
+  assert.equal(st.sessionPrs(ses('2026-01-10', [{ w: 110, r: 8 }]), list).length, 0);
+});
+
+test('net progression averages exercises that have an earlier session', () => {
+  const prev = { date: '2026-01-01', day: 'A', entries: { a: { name: 'a', sets: [{ w: 100, r: 6 }] }, b: { name: 'b', sets: [{ w: 100, r: 6 }] } } };
+  const now = { date: '2026-01-05', day: 'A', entries: { a: { name: 'a', sets: [{ w: 110, r: 6 }] }, b: { name: 'b', sets: [{ w: 100, r: 6 }] }, c: { name: 'c', sets: [{ w: 5, r: 5 }] } } };
+  assert.ok(Math.abs(st.netProgression(now, [prev]) - 5) < 1e-9);
+  assert.equal(st.netProgression(prev, [prev]), null);
+});
+
+test('total volume counts both sides, and compares with the same day type', () => {
+  assert.equal(st.totalVolume(ses('2026-01-01', [{ w: 10, rl: 5, rr: 6 }, { w: 100, r: 5, type: 'warmup' }])), 110);
+  const list = [ses('2026-01-01', [{ w: 1, r: 1 }]), { date: '2026-01-02', day: 'A', entries: {} }, { ...ses('2026-01-03', [{ w: 1, r: 1 }]), day: 'P' }];
+  assert.equal(st.lastSameDay({ date: '2026-01-05', day: 'A' }, list).date, '2026-01-01');
+  assert.equal(st.lastSameDay({ date: '2026-01-01', day: 'A' }, list), null);
+});
+
+test('workout time is kept only when it means something', () => {
+  const at = (h, d = 5) => new Date(2026, 0, d, h).getTime();
+  assert.equal(st.workoutSeconds(at(10), at(11), '2026-01-05'), 3600);
+  assert.equal(st.workoutSeconds(null, at(11), '2026-01-05'), null);
+  assert.equal(st.workoutSeconds(at(10), at(11), '2026-01-04'), null, 'backdated');
+  assert.equal(st.workoutSeconds(at(10), at(10, 8), '2026-01-05'), null, 'left open for days');
+});
+
+test('last note comes from the last session with the exercise', () => {
+  const list = [{ ...ses('2026-01-01', [{ w: 1, r: 1 }]), notes: { a: 'seat 4' } }, { date: '2026-01-02', day: 'P', entries: {} }];
+  assert.equal(st.lastNote(list, 'a', '2026-01-05'), 'seat 4');
+  assert.equal(st.lastNote(list, 'a', '2026-01-01'), '');
+  assert.equal(st.lastNote([...list, ses('2026-01-03', [{ w: 1, r: 1 }])], 'a', '2026-01-05'), '');
+});

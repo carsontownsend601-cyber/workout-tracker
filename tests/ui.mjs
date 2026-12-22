@@ -73,62 +73,207 @@ for (const width of [390, 1280]) check(`every page fits at ${width}px`, async ()
   assert.deepEqual(page.problems, []);
 });
 
-check('workout: start, reload halfway, failed save, finish', async () => {
+// Helpers for the Log page.
+const setBox = (page, ex, i, k) => page.locator(`.ex[data-id="${ex}"] .set[data-i="${i}"] [data-k="${k}"]`);
+const act = (page, ex, name, i) => page.click(`.ex[data-id="${ex}"] ${i === undefined ? '' : `.set[data-i="${i}"] `}[data-act="${name}"]`);
+const result = (page, ex, i) => page.getAttribute(`.ex[data-id="${ex}"] .set[data-i="${i}"]`, 'data-result');
+const mark = (page, ex, i) => page.textContent(`.ex[data-id="${ex}"] .set[data-i="${i}"] .mark`);
+const order = page => page.locator('#workout .ex').evaluateAll(l => l.map(x => x.dataset.id));
+async function startAnterior(page) {
+  await page.click('#startWorkout');
+  await page.click('#workout [data-act=day][data-v=A]');
+  await page.waitForSelector('.ex[data-id="leg-press"]');
+}
+
+// Sample data: last Anterior session is leg press 260x6 then 260x5, incline 115x6 then 115x5, lat raise 27.5 at 10/9 twice.
+check('workout: log, swap, reload halfway, failed save, finish', async () => {
   const page = await open(390);
   const before = Object.keys(await db(page));
-  await page.click('#startWorkout');
-  const fill = (ex, i, k, v) => page.fill(`[data-ex="${ex}"][data-i="${i}"][data-k="${k}"]`, v);
-  await page.waitForSelector('[data-ex="lat-pulldown"]');
-  await page.click('[data-act=day][data-v=A]');
-  await fill('leg-press', 0, 'w', '260'); await fill('leg-press', 0, 'r', '8');
+  await startAnterior(page);
+  await setBox(page, 'leg-press', 0, 'r').fill('8');
+  assert.equal(await result(page, 'leg-press', 0), 'up');
+  assert.match(await mark(page, 'leg-press', 0), /Last 260×6.*▲ Up/);
+  await setBox(page, 'leg-press', 0, 'rir').fill('1');
+  await act(page, 'leg-press', 'check', 0);
+  assert.equal(await page.isVisible('#restbar'), true);
+  assert.match(await page.textContent('#restLeft'), /^(2:00|1:59)$/);
+  await act(page, 'leg-press', 'check', 1); // empty reps copy last session's
+  assert.equal(await setBox(page, 'leg-press', 1, 'r').inputValue(), '5');
+  assert.equal(await result(page, 'leg-press', 1), 'match');
+  await act(page, 'leg-press', 'addset');
+  await setBox(page, 'leg-press', 2, 'r').fill('3');
+  await act(page, 'leg-press', 'type', 2); await act(page, 'leg-press', 'type', 2);
+  assert.equal(await page.textContent('.ex[data-id="leg-press"] .set[data-i="2"] .num'), 'F');
+  await page.fill('.ex[data-id="leg-press"] [data-note]', 'Seat 4');
+  await shot(page, '390-log-midway');
+
+  // swap a taken machine for one from the library
+  await act(page, 'smith-incline', 'swap');
+  await page.fill('#pickSearch', 'pull');
+  if (shots) await page.screenshot({ path: `${shots}/390-picker.png` });
+  assert.deepEqual(await small(page), []);
+  await page.click('[data-pick="lat-pulldown"]');
+  assert.deepEqual(await order(page), ['leg-press', 'lat-pulldown', 'sa-lat-raise']);
+  assert.match(await mark(page, 'lat-pulldown', 0), /Last 150×8/);
+  await act(page, 'lat-pulldown', 'down');
+
   await page.reload();
-  await page.waitForSelector('[data-ex="leg-press"]');
-  assert.equal(await page.inputValue('[data-ex="leg-press"][data-i="0"][data-k="r"]'), '8');
+  await page.waitForSelector('.ex[data-id="leg-press"]');
+  assert.deepEqual(await order(page), ['leg-press', 'sa-lat-raise', 'lat-pulldown']);
+  assert.equal(await setBox(page, 'leg-press', 0, 'r').inputValue(), '8');
+  assert.equal(await page.inputValue('.ex[data-id="leg-press"] [data-note]'), 'Seat 4');
+  assert.equal(await page.isVisible('#restbar'), true, 'timer survives a reload');
   await go(page, 'home');
   assert.equal(await page.textContent('#startWorkout'), 'Continue');
   await page.click('#startWorkout');
-  await fill('leg-press', 1, 'r', '7');
-  await fill('sa-lat-raise', 0, 'rl', '12'); await fill('sa-lat-raise', 0, 'rr', '11');
-  await page.click('[data-act=save]');
+  await setBox(page, 'lat-pulldown', 0, 'w').fill('140'); await setBox(page, 'lat-pulldown', 0, 'r').fill('6');
+  assert.equal(await result(page, 'lat-pulldown', 0), 'down');
+  await page.click('[data-act=finish]');
+  await page.waitForSelector('[data-act=confirm]');
+  const review = await page.textContent('#workout');
+  assert.match(review, /1 up.*= 1 matched/s); assert.match(review, /1 down/); assert.match(review, /Skipped: SA cable lat raises/); assert.match(review, /Time/);
   await shot(page, '390-review');
 
   await page.evaluate(() => { window.fakeDb.failSaves = true; });
   await page.click('[data-act=confirm]');
   await page.waitForSelector('#status .error');
   assert.match(await page.textContent('#status'), /fake save failure/);
-  await shot(page, '390-save-error');
   assert.ok(await page.evaluate(() => localStorage.getItem('liftlog.draft').includes('leg-press')), 'draft kept');
   await page.evaluate(() => { window.fakeDb.failSaves = false; });
   await page.click('[data-act=confirm]');
-  await page.waitForSelector('#liftApp .msg');
+  await page.waitForSelector('#workout .msg');
   assert.equal(await page.textContent('#status'), '');
+  assert.equal(await page.isVisible('#restbar'), false);
   assert.equal(await page.evaluate(() => localStorage.getItem('liftlog.draft').includes('leg-press')), false);
 
-  const after = await db(page), added = Object.keys(after).filter(k => !before.includes(k));
+  const after = await db(page), added = Object.keys(after).filter(k => !before.includes(k) && k !== 'docs/library');
   assert.equal(added.length, 1);
-  const { date, ...rest } = after[added[0]];
+  const { date, durationSec, ...rest } = after[added[0]];
   assert.match(added[0], new RegExp(`^docs/s-${date}-`));
-  assert.deepEqual(rest, { day: 'A', entries: {
-    'leg-press': { name: 'Leg press', sets: [{ w: 260, r: 8 }, { w: 260, r: 7 }] },
-    'sa-lat-raise': { name: 'SA cable lat raises', sets: [{ w: 27.5, rl: 12, rr: 11 }] }
+  assert.ok(Number.isInteger(durationSec) && durationSec < 60);
+  assert.deepEqual(rest, { day: 'A', notes: { 'leg-press': 'Seat 4' }, entries: {
+    'leg-press': { name: 'Leg press', sets: [{ w: 260, r: 8, rir: 1 }, { w: 260, r: 5 }, { w: 260, r: 3, type: 'failed' }] },
+    'lat-pulldown': { name: 'Lat pulldown', sets: [{ w: 140, r: 6 }] }
   } });
-  await go(page, 'home');
-  assert.match(await page.textContent('#home'), /Last session.*Anterior/s);
-  await shot(page, '390-home-after');
+  assert.deepEqual(after['docs/plan'].A.map(x => x.id), ['leg-press', 'smith-incline', 'sa-lat-raise'], 'plan unchanged');
   assert.deepEqual(page.problems, []);
 });
 
-check('edit a session from the calendar', async () => {
+check('colors, PRs, warm-ups and unilateral sets update while typing', async () => {
   const page = await open(390);
+  await startAnterior(page);
+  const r = setBox(page, 'leg-press', 0, 'r');
+  assert.equal(await result(page, 'leg-press', 0), '');
+  await r.fill('5'); assert.equal(await result(page, 'leg-press', 0), 'down');
+  await r.fill('6'); assert.equal(await result(page, 'leg-press', 0), 'match');
+  await setBox(page, 'leg-press', 0, 'w').fill('300');
+  assert.equal(await result(page, 'leg-press', 0), 'up'); assert.match(await mark(page, 'leg-press', 0), /PR/);
+  await shot(page, '390-pr');
+  await act(page, 'leg-press', 'type', 0); // warm-up: no color, no PR, next row becomes set 1
+  assert.equal(await result(page, 'leg-press', 0), ''); assert.doesNotMatch(await mark(page, 'leg-press', 0), /PR|Last/);
+  assert.match(await mark(page, 'leg-press', 1), /Last 260×6/);
+  await setBox(page, 'sa-lat-raise', 0, 'rl').fill('10'); await setBox(page, 'sa-lat-raise', 0, 'rr').fill('9');
+  assert.equal(await result(page, 'sa-lat-raise', 0), 'match');
+  await setBox(page, 'sa-lat-raise', 0, 'rl').fill('11');
+  assert.equal(await result(page, 'sa-lat-raise', 0), 'up');
+  // a backdated workout compares with what came before it
+  const now = await page.textContent('.ex[data-id="leg-press"] .sub');
+  const back = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 6); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); });
+  await page.fill('#workout #date', back);
+  assert.notEqual(await page.textContent('.ex[data-id="leg-press"] .sub'), now);
+  assert.equal(await setBox(page, 'sa-lat-raise', 0, 'rl').inputValue(), '11', 'typed sets survive a date change');
+  await page.click('[data-act=discard]'); await page.click('[data-act=discard]');
+  assert.equal(await setBox(page, 'leg-press', 0, 'r').inputValue(), '');
+  assert.deepEqual(page.problems, []);
+});
+
+check('a set without a weight stops Finish, and swaps keep sets already done', async () => {
+  const page = await open(390);
+  await startAnterior(page);
+  await setBox(page, 'leg-press', 0, 'r').fill('8');
+  await setBox(page, 'leg-press', 0, 'w').fill('');
+  await page.click('[data-act=finish]');
+  assert.match(await page.textContent('#workout .msg'), /Enter a weight for Leg press, set 1/);
+  await setBox(page, 'leg-press', 0, 'w').fill('260');
+  await act(page, 'leg-press', 'swap');
+  assert.equal(await page.locator('#pickList h3').count(), 1);
+  await page.click('#pickNew');
+  await page.fill('#newExercise [name=name]', 'Hack squat');
+  assert.equal(await page.inputValue('#newExercise [name=muscle]'), 'Quads');
+  await shot(page, '390-new-exercise');
+  assert.deepEqual(await small(page), []);
+  await page.click('#newExercise [type=submit]');
+  const ids = await order(page);
+  assert.equal(ids.length, 4); assert.equal(ids[0], 'leg-press');
+  assert.equal(await page.locator('.ex[data-id="leg-press"] .set[data-i]').count(), 1);
+  await setBox(page, ids[1], 0, 'w').fill('90'); await setBox(page, ids[1], 0, 'r').fill('10');
+  assert.doesNotMatch(await mark(page, ids[1], 0), /PR|▲/, 'first time is neutral');
+  await page.waitForTimeout(80);
+  const lib = (await db(page))['docs/library'].exercises;
+  assert.deepEqual(lib[ids[1]], { name: 'Hack squat', uni: false, reps: '6-8', inc: 5, primary: ['Quads'], secondary: [] });
+  assert.equal(lib['old-lift'].name, 'Retired lift');
+  assert.deepEqual(page.problems, []);
+});
+
+check('rest timer: adjust, skip, own rest time, ends on its own', async () => {
+  const page = await open(390);
+  await go(page, 'train/plan');
+  await page.click('#lift [data-act=day][data-v=A]');
+  await page.fill('[data-f=restSec][data-ex="leg-press"]', '45');
+  await page.waitForTimeout(650);
+  assert.equal((await db(page))['docs/plan'].A[0].restSec, 45);
+  await go(page, 'home');
+  await startAnterior(page);
+  await act(page, 'leg-press', 'check', 0);
+  assert.match(await page.textContent('#restLeft'), /^0:4[45]$/);
+  await page.click('[data-rest="15"]');
+  assert.match(await page.textContent('#restLeft'), /^(1:00|0:59)$/);
+  assert.deepEqual(await small(page), []);
+  await page.click('[data-rest=skip]');
+  assert.equal(await page.isVisible('#restbar'), false);
+  await act(page, 'leg-press', 'check', 1);
+  for (let i = 0; i < 3; i++) await page.click('[data-rest="-15"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.isVisible('#restbar'), false);
+  assert.deepEqual(page.problems, []);
+});
+
+check('an unsaved workout from the previous version still opens', async () => {
+  const page = await open(390);
+  await page.evaluate(() => { const d = new Date(); localStorage.setItem('liftlog.draft', JSON.stringify({ day: 'A', date: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), draft: { 'leg-press': [null, { w: '265', r: '7' }] } })); });
+  await page.reload();
+  await go(page, 'train/log');
+  await page.waitForSelector('.ex[data-id="leg-press"]');
+  assert.equal(await setBox(page, 'leg-press', 1, 'w').inputValue(), '265');
+  assert.equal(await setBox(page, 'leg-press', 1, 'r').inputValue(), '7');
+  assert.deepEqual(page.problems, []);
+});
+
+check('editing a session keeps RIR, set types, notes and time', async () => {
+  const page = await open(390);
+  await page.evaluate(() => {
+    const id = Object.keys(window.fakeDb.data).filter(k => k.startsWith('docs/s-') && window.fakeDb.data[k].entries['leg-press']).sort().pop();
+    const s = window.fakeDb.data[id];
+    Object.assign(s, { durationSec: 3000, notes: { 'leg-press': 'Seat 4', skipped: 'Machine broken' } });
+    s.entries['leg-press'].sets = [{ w: 100, r: 5, type: 'warmup' }, { w: 260, r: 6, rir: 2 }, { w: 260, r: 5, type: 'failed' }];
+    sessionStorage.setItem('fake-firestore', JSON.stringify(window.fakeDb.data));
+    window.name = id;
+  });
+  await page.reload();
   await go(page, 'progress/calendar');
-  await page.locator('[data-act=calday]').first().click();
+  await page.locator('[data-act=calday]').last().click();
   await page.click('[data-act=caledit]');
   await page.waitForSelector('[data-act=saveedit]');
-  assert.equal(await page.evaluate(() => location.hash), '#progress/sessions');
-  await page.locator('[data-ek=r]').first().fill('9');
+  assert.equal(await page.evaluate(() => location.hash), '#progress/edit');
+  await setBox(page, 'leg-press', 1, 'r').fill('9');
+  await shot(page, '390-edit');
   await page.click('[data-act=saveedit]');
-  await page.waitForTimeout(80);
-  assert.ok(Object.values(await db(page)).some(d => d.entries && Object.values(d.entries).some(e => e.sets && e.sets[0].r === 9)));
+  await page.waitForSelector('#lift .hist');
+  const s = await page.evaluate(() => window.fakeDb.data[window.name]);
+  assert.deepEqual(s.entries['leg-press'].sets, [{ w: 100, r: 5, type: 'warmup' }, { w: 260, r: 9, rir: 2 }, { w: 260, r: 5, type: 'failed' }]);
+  assert.equal(s.durationSec, 3000); assert.deepEqual(s.notes, { 'leg-press': 'Seat 4', skipped: 'Machine broken' });
+  await page.goBack(); await page.waitForTimeout(80);
+  assert.equal(await page.isVisible('#lift .hist'), true, 'going back to a closed edit shows Sessions');
   assert.deepEqual(page.problems, []);
 });
 
